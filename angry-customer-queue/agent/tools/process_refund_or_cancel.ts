@@ -1,0 +1,98 @@
+import { defineTool } from "eve/tools";
+import { always } from "eve/tools/approval";
+import { z } from "zod";
+import { appendAuditLog, loadStore, saveStore } from "../lib/store";
+
+export default defineTool({
+  description:
+    "Execute an order cancellation and/or refund after Human-in-the-Loop approval. Prevents duplicate refunds when ERP already shows a processed UTR unless explicitly flagged as bank-trace escalation, and blocks stale case versions.",
+  approval: always(),
+  inputSchema: z.object({
+    caseId: z.string(),
+    caseVersion: z.number().int().min(1),
+    orderId: z.string(),
+    actionType: z.enum(["cancel_and_refund", "refund_only", "initiate_bank_trace_for_processed_refund"]),
+    amountInr: z.number().nonnegative(),
+    justification: z.string(),
+  }),
+  async execute({ caseId, caseVersion, orderId, actionType, amountInr, justification }) {
+    const store = loadStore();
+    const cleanId = orderId.replace(/^#/, "").trim();
+    const c = store.cases.find((item) => item.caseId === caseId);
+    const order = store.orders.find((o) => o.orderId === cleanId);
+
+    if (c?.legalHold) {
+      return {
+        executed: false,
+        reason: "HARD BLOCK: Case is under LEGAL_HOLD. Financial actions require Legal Counsel.",
+      };
+    }
+    if (c && c.version > caseVersion) {
+      return {
+        executed: false,
+        reason: `STALE VERSION BLOCK: Action targeted v${caseVersion}, but Case ${caseId} is now v${c.version}.`,
+      };
+    }
+    if (!order) {
+      return {
+        executed: false,
+        reason: `Order #${cleanId} not found in D2C ERP. Verify marketplace invoice before refunding.`,
+      };
+    }
+
+    if (actionType !== "initiate_bank_trace_for_processed_refund" && order.refund?.status === "processed") {
+      return {
+        executed: false,
+        reason: `DUPLICATE REFUND BLOCKED: Order #${cleanId} already has a processed refund of ₹${order.refund.amountInr} on ${order.refund.processedDate} (UTR: ${order.refund.utr}). Use 'initiate_bank_trace_for_processed_refund' instead.`,
+      };
+    }
+
+    if (actionType === "cancel_and_refund") {
+      order.status = "cancelled";
+      order.refund = {
+        status: "initiated",
+        amountInr,
+        processedDate: new Date().toISOString().slice(0, 10),
+        utr: `UTR-PEND-${Date.now().toString().slice(-6)}`,
+        method: "Original Payment Method",
+        note: `Approved via HITL for ${caseId}: ${justification}`,
+      };
+    }
+
+    const actionId = `FIN-${Date.now()}`;
+    store.pendingActions.unshift({
+      actionId,
+      caseId,
+      caseVersion,
+      type: "refund_or_cancel",
+      channel: "email",
+      target: order.customerEmail,
+      draftContent: `${actionType} for Order #${cleanId} (₹${amountInr}): ${justification}`,
+      amountInr,
+      status: "approved",
+      createdAt: new Date().toISOString(),
+      decidedAt: new Date().toISOString(),
+      decidedBy: "Human Approver (HITL)",
+    });
+    saveStore(store);
+
+    appendAuditLog({
+      event: "financial_action_approved",
+      actionId,
+      caseId,
+      orderId: cleanId,
+      actionType,
+      amountInr,
+    });
+
+    return {
+      executed: true,
+      actionId,
+      orderId: cleanId,
+      actionType,
+      amountInr,
+      orderStatus: order.status,
+      refundRecord: order.refund,
+    };
+  },
+});

@@ -1,0 +1,67 @@
+import { defineTool } from "eve/tools";
+import { always } from "eve/tools/approval";
+import { z } from "zod";
+import { appendAuditLog, loadStore, saveStore } from "../lib/store";
+
+export default defineTool({
+  description:
+    "Publish a drafted public reply to Instagram or X (Twitter). ALWAYS pauses for Human-in-the-Loop approval before execution. Hard-blocked on legalHold cases or stale case versions.",
+  approval: always(),
+  inputSchema: z.object({
+    caseId: z.string(),
+    caseVersion: z.number().int().min(1),
+    platform: z.enum(["instagram", "x"]),
+    targetHandle: z.string(),
+    replyText: z.string().max(320),
+  }),
+  async execute({ caseId, caseVersion, platform, targetHandle, replyText }) {
+    const store = loadStore();
+    const c = store.cases.find((item) => item.caseId === caseId);
+
+    if (c?.legalHold) {
+      return {
+        posted: false,
+        reason: "HARD BLOCK: Case is under LEGAL_HOLD. No public reply allowed.",
+      };
+    }
+    if (c && c.version > caseVersion) {
+      return {
+        posted: false,
+        reason: `STALE VERSION BLOCK: Draft targeted v${caseVersion}, but Case ${caseId} is now v${c.version}. Re-draft required.`,
+      };
+    }
+
+    const actionId = `PUB-${Date.now()}`;
+    store.pendingActions.unshift({
+      actionId,
+      caseId,
+      caseVersion,
+      type: "public_reply",
+      channel: platform,
+      target: targetHandle,
+      draftContent: replyText,
+      status: "approved",
+      createdAt: new Date().toISOString(),
+      decidedAt: new Date().toISOString(),
+      decidedBy: "Human Approver (HITL)",
+    });
+    if (c) c.status = "awaiting_hitl";
+    saveStore(store);
+
+    appendAuditLog({
+      event: "public_reply_approved_and_posted",
+      actionId,
+      caseId,
+      platform,
+      targetHandle,
+    });
+
+    return {
+      posted: true,
+      actionId,
+      platform,
+      targetHandle,
+      replyText,
+    };
+  },
+});
