@@ -1,12 +1,12 @@
 import { defineTool } from "eve/tools";
-import { always } from "eve/tools/approval";
+import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
 import { appendAuditLog, loadStore, saveStore } from "../lib/store";
 
 export default defineTool({
   description:
     "Execute an order cancellation and/or refund after Human-in-the-Loop approval. Prevents duplicate refunds when ERP already shows a processed UTR unless explicitly flagged as bank-trace escalation, and blocks stale case versions.",
-  approval: always(),
+  approval: operatorApproval,
   inputSchema: z.object({
     caseId: z.string(),
     caseVersion: z.number().int().min(1),
@@ -27,19 +27,22 @@ export default defineTool({
         reason: "HARD BLOCK: Case is under LEGAL_HOLD. Financial actions require Legal Counsel.",
       };
     }
-    if (c && c.version > caseVersion) {
+    if (!c || c.version !== caseVersion) {
       return {
         executed: false,
-        reason: `STALE VERSION BLOCK: Action targeted v${caseVersion}, but Case ${caseId} is now v${c.version}.`,
+        reason: `STALE VERSION BLOCK: Action targeted v${caseVersion}, but Case ${caseId} is at version ${c?.version ?? "unknown"}.`,
       };
     }
-    if (!order) {
+    if (!order || c.orderId !== cleanId) {
       return {
         executed: false,
         reason: `Order #${cleanId} not found in D2C ERP. Verify marketplace invoice before refunding.`,
       };
     }
 
+    if (actionType !== "initiate_bank_trace_for_processed_refund" && order.refund?.status === "initiated") {
+      return { executed: false, reason: "A refund is already pending for this order." };
+    }
     if (actionType !== "initiate_bank_trace_for_processed_refund" && order.refund?.status === "processed") {
       return {
         executed: false,
@@ -47,8 +50,8 @@ export default defineTool({
       };
     }
 
-    if (actionType === "cancel_and_refund") {
-      order.status = "cancelled";
+    if (actionType !== "initiate_bank_trace_for_processed_refund") {
+      if (actionType === "cancel_and_refund") order.status = "cancelled";
       order.refund = {
         status: "initiated",
         amountInr,
@@ -86,7 +89,8 @@ export default defineTool({
     });
 
     return {
-      executed: true,
+      executed: false,
+      status: "approved_demo",
       actionId,
       orderId: cleanId,
       actionType,

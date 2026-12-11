@@ -1,5 +1,22 @@
 # Problem 22: The Angry Customer Queue (`eve` Agent)
 
+## Judge quick start
+
+Requires Node.js 24+. Run `npm install`, then `npm run judge:verify`. This starts isolated local Eve and Store Ops servers and tests saved queue order, MCP evidence, email outbox state, approvals, and the P0 acknowledgement schedule. The command uses a scripted model and labelled integration fixtures, so it needs no model, Meta, or email credentials. Run `npm run eval` with a model configured to evaluate model judgement on additional complaints.
+
+## Approve an action or acknowledge an alert
+
+1. Start the app with `npm run dev`, open [Control Room](http://localhost:2000/eve/v1/inbound/dashboard), and submit the Divya Instagram example.
+2. When Eve pauses, open **Queue, alerts & outbox → Approvals**. Review the case version and the exact proposed action. Click **Approve** or **Deny**. The Control Room answers the original Eve interaction, which resumes the parked turn. If another message has changed the case, the old request is denied and a new draft is required.
+3. For internal alerts, open **Team alerts → Acknowledge alert** when someone takes ownership. Internal escalations go out immediately. The P0 schedule checks every minute for alerts still unacknowledged after five minutes and escalates once. In `eve dev`, click **Check P0 acknowledgements** to run the schedule on demand. Automatic cron execution is available in the built app served by `eve start`.
+
+On the same computer, localhost review works with the operator key field empty unless `SUPPORT_OPERATOR_KEY` is set. For a shared demo, set that variable in `.env.local` and enter its value in the Control Room before reviewing. Keep the dashboard on a trusted local or private network. Approval of a public reply, refund, or cancellation is recorded as simulated.
+
+## Live integrations
+
+- **Instagram.** Set `META_INSTAGRAM_ACCOUNT_ID` and `META_INSTAGRAM_ACCESS_TOKEN` for Meta Business Discovery, with optional `META_GRAPH_VERSION`. The trace distinguishes verified Meta follower counts, demo input, and unavailable reach. [Meta Business Discovery](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login/business-discovery)
+- **Email.** Set `RESEND_API_KEY`, `EMAIL_FROM`, and `ALERT_TO_EMAIL` for a live inbox. Optional team overrides are listed in `.env.example`. Trigger a synthetic safety complaint, then open **Email outbox** for the case's provider message ID. Click **Check delivery** to retrieve the current status from Resend. SMTP can show provider acceptance. Set `SUPPORT_DEMO_MODE=1` to keep alerts in the demo outbox. [Resend delivery lookup](https://resend.com/docs/api-reference/emails/retrieve-email)
+
 A risk-first, multi-channel customer complaint triage and escalation agent built with **`eve`** for Nandini's 6-person home appliances support team in Chennai.
 
 Instead of working complaints FIFO across four separate channels (Email, Website Chat, Instagram, X), the agent consolidates repeat messages into one unified case store, verifies customer claims against ERP order/refund records, strips emotional tone bias from urgency scoring, enforces hard safety/legal red lines in code, and pauses behind Human-in-the-Loop approvals before anything is posted publicly, refunded, or cancelled.
@@ -51,7 +68,7 @@ This starts both the local **Store Ops MCP Server** (`http://localhost:3100/mcp`
 ### 2. Open Nandini's Live Control Room
 Open **`http://localhost:2000/eve/v1/inbound/dashboard`** in your browser:
 - **Preset Morning Queue:** Click **"▶ Fire All 8 Morning Complaints"** (or run `npm run demo:morning-queue` in another terminal) to send all 8 complaints in arrival order and watch the queue re-order by true risk with expandable **Decision Traces**.
-- **Dynamic Unseen Test Cases:** Use the **Live Dynamic Test Composer** on the left to submit any brand-new complaint (any channel, language, follower count, or attachment) and optionally seed custom ERP orders in the **Dynamic ERP Seed** drawer.
+- **Dynamic Unseen Test Cases:** To test ERP verification, save a custom order in **ERP test orders** with a customer email. Submit an email or web chat complaint with the same order ID and email. The form displays the saved address even when you let it generate a demo address.
 - **Demonstrate Schedules On Demand:** Click **"⏰ Run 15m SLA Sweep"** or **"📊 Run EOD Digest"**, or trigger via `curl`:
   ```bash
   curl -X POST http://localhost:2000/eve/v1/dev/schedules/sla-sweep
@@ -73,7 +90,7 @@ npm run eval
 > **Agent Actions:**
 > 1. `triage-scorer` detects `tone: "calm"` + `physicalSafety: "critical"` -> flags **Tone vs. Risk Override**.
 > 2. `ingest_and_triage_case` assigns **`P0_SAFETY` (Score: 1000)**—above `@divya.cooks` (12,000 followers).
-> 3. Loads `safety-protocol` skill, calls `send_immediate_safety_response` (< 5 min, strictly non-promissory, no order ID delay) and `send_urgent_alert(#field-safety)`.
+> 3. Alerts Field Safety immediately and loads the `safety-protocol` skill to record a demo response. The alert shows its delivery state and acknowledgement.
 >
 > **Immediate Reply to Lakshmi:**
 > *"Please do NOT use the geyser right now. If it is dry and safe, switch OFF the wall switch and main MCB breaker immediately, unplug the unit, and keep children away from the bathroom. Please share your phone number and area/address so our emergency Field Safety engineer can call you within 5 minutes."*

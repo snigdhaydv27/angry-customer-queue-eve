@@ -4,7 +4,7 @@ import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
 
 /**
  * Runs every 15 minutes (IST) to catch:
- * 1. Aging P0/P1/P2 complaints breaching SLA thresholds.
+ * 1. Aging P1/P2 complaints breaching SLA thresholds.
  * 2. Emerging product defect spikes (>= 3 complaints on the same product + symptom in 24h).
  *
  * Uses handler form (`run`) with direct non-HITL alerting so unattended cron execution
@@ -22,7 +22,7 @@ export default defineSchedule({
     const breached = sorted.filter((c) => {
       if (c.status === "closed" || c.status === "auto_resolved") return false;
       const waitMins = (now - new Date(c.createdAt).getTime()) / 60_000;
-      if (c.tierRank === 0) return waitMins >= 5;
+      if (c.tierRank === 0) return false;
       if (c.tierRank === 1) return waitMins >= 30;
       return waitMins >= 120;
     });
@@ -62,7 +62,7 @@ export default defineSchedule({
     const title = `SLA Sweep: ${breached.length} Aging Case(s), ${spikes.length} Defect Spike(s)`;
 
     const slackSent = await dispatchSlackWebhook(title, body, "#nandini-triage");
-    await dispatchEmail({
+    const email = await dispatchEmail({
       to: process.env.ALERT_TO_EMAIL || "nandini.lead@brand-ops.local",
       subject: `[SLA SWEEP] ${title}`,
       body,
@@ -79,7 +79,8 @@ export default defineSchedule({
       body,
       createdAt: new Date().toISOString(),
       deliveredToSlack: slackSent,
-      deliveredToEmail: true,
+      emailId: email.emailId,
+      deliveredToEmail: email.status === "delivered",
     });
     saveStore(latest);
   },

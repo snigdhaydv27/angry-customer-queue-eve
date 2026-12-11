@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 export type ChannelType = "email" | "webchat" | "instagram" | "x";
 export type PriorityTier = "P0_SAFETY" | "P0_LEGAL" | "P1_FRAUD" | "P1_PR_VIRAL" | "P2_CONFLICT" | "P2_STANDARD" | "P3_SIMPLE_FIX";
@@ -36,6 +37,7 @@ export interface CaseMessage {
   followers?: number;
   likes?: number;
   attachmentName?: string;
+  orderIdHint?: string;
   text: string;
   receivedAt: string;
   intent?: string;
@@ -68,6 +70,15 @@ export interface TriageTrace {
   guardrailsApplied: string[];
   reasoningSummary: string;
   suspectedQueueGaming: boolean;
+  instagramReach?: InstagramReach;
+}
+
+export interface InstagramReach {
+  status: "verified" | "demo" | "unknown";
+  source: string;
+  followers: number | null;
+  checkedAt: string;
+  reason?: string;
 }
 
 export interface SupportCase {
@@ -101,6 +112,24 @@ export interface TeamAlert {
   createdAt: string;
   deliveredToSlack: boolean;
   deliveredToEmail: boolean;
+  emailId?: string | null;
+  dedupeKey?: string;
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  followUpFor?: string;
+}
+
+export type EmailStatus = "demo_outbox" | "provider_accepted" | "delivered" | "failed";
+
+export interface ApprovalRequest {
+  interactionId: string;
+  sessionId: string;
+  address: string;
+  caseId: string;
+  caseVersion: number;
+  tool: string;
+  review: Record<string, unknown>;
+  outcome?: string;
 }
 
 export interface OutboxEmail {
@@ -110,6 +139,9 @@ export interface OutboxEmail {
   body: string;
   category: "team_alert" | "customer_reply" | "daily_digest";
   deliveryMode: "resend" | "smtp" | "local_outbox";
+  status?: EmailStatus;
+  providerMessageId?: string;
+  error?: string;
   createdAt: string;
   caseId?: string | null;
 }
@@ -120,11 +152,13 @@ export interface StoreState {
   pendingActions: PendingAction[];
   alerts: TeamAlert[];
   outbox: OutboxEmail[];
+  approvalRequests?: ApprovalRequest[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), "data");
+const DATA_DIR = path.resolve(process.env.SUPPORT_DATA_DIR || "data");
 const STORE_PATH = path.join(DATA_DIR, "runtime-store.json");
 const AUDIT_PATH = path.join(DATA_DIR, "audit.jsonl");
+const retryDelay = new Int32Array(new SharedArrayBuffer(4));
 
 export function createInitialSeedState(): StoreState {
   const now = Date.now();
@@ -289,23 +323,35 @@ export function loadStore(): StoreState {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(STORE_PATH)) {
     const initial = createInitialSeedState();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), "utf-8");
+    saveStore(initial);
     return initial;
   }
-  try {
-    return JSON.parse(fs.readFileSync(STORE_PATH, "utf-8")) as StoreState;
-  } catch {
-    const initial = createInitialSeedState();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), "utf-8");
-    return initial;
+  return JSON.parse(retryFileAccess(() => fs.readFileSync(STORE_PATH, "utf-8"))) as StoreState;
+}
+
+function retryFileAccess<T>(operation: () => T): T {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return operation();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 7 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
+      // A Windows reader or sync client can briefly prevent an atomic replacement.
+      Atomics.wait(retryDelay, 0, 0, 15 * (attempt + 1));
+    }
   }
 }
 
 export function saveStore(state: StoreState): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmpPath = `${STORE_PATH}.tmp`;
+  const tmpPath = `${STORE_PATH}.${randomUUID()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf-8");
-  fs.renameSync(tmpPath, STORE_PATH);
+  try {
+    retryFileAccess(() => fs.renameSync(tmpPath, STORE_PATH));
+  } catch (error) {
+    try { fs.unlinkSync(tmpPath); } catch { /* Preserve the original failure. */ }
+    throw error;
+  }
 }
 
 export function resetStore(): StoreState {
@@ -327,6 +373,9 @@ export function appendAuditLog(entry: Record<string, unknown>): void {
 export function sortCasesByPriority(cases: SupportCase[]): SupportCase[] {
   return [...cases].sort((a, b) => {
     if (a.tierRank !== b.tierRank) return a.tierRank - b.tierRank;
+    if ((a.priorityTier === "P1_FRAUD") !== (b.priorityTier === "P1_FRAUD")) {
+      return a.priorityTier === "P1_FRAUD" ? -1 : 1;
+    }
     if (a.subScore !== b.subScore) return b.subScore - a.subScore;
     return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
   });

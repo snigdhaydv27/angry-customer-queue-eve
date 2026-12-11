@@ -1,4 +1,5 @@
 import { defineMcpClientConnection } from "eve/connections";
+import { storeOpsUrl } from "../lib/store-ops-client";
 
 /**
  * Local Zero-Cost Enterprise Store Operations MCP Connection.
@@ -9,7 +10,9 @@ import { defineMcpClientConnection } from "eve/connections";
  * by setting STORE_OPS_MCP_URL.
  */
 export default defineMcpClientConnection({
-  url: process.env.STORE_OPS_MCP_URL || "http://localhost:3100/mcp",
+  url: storeOpsUrl,
+  protocolVersionDiscovery: false,
+  tools: { block: ["send_internal_escalation"] },
   description:
-    "Enterprise Store Ops MCP Server: look up orders, refund UTR settlement records, open multi-channel cases, and emerging product defect spikes.",
+    "Store Ops MCP: look up orders, refund records, Instagram reach, prioritized cases, and emerging product spikes.",
 });

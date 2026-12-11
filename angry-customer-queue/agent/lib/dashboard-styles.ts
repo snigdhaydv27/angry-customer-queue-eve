@@ -91,6 +91,16 @@ export const dashboardStyles = `
   pre { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; margin:5px 0 0; }
   .status-bar { padding:10px 14px; background:#e4f0eb; color:#224f40; border-radius:9px; margin-bottom:12px; }
   #statusBar { margin:4px auto 0; width:min(96%,1400px); }
+  .form-error { margin-top:8px; color:#942d24; font-size:13px; }
+  .success-toast {
+    position:fixed; z-index:10; bottom:max(20px,env(safe-area-inset-bottom)); right:20px;
+    display:flex; align-items:center; gap:10px; max-width:calc(100% - 40px);
+    padding:12px 16px; color:#fff; background:#145a42; border-radius:10px;
+    box-shadow:0 6px 20px #16372a35; font-size:14px; font-weight:650;
+    overflow-wrap:anywhere; pointer-events:none;
+  }
+  .success-toast:empty { padding:0; box-shadow:none; }
+  .success-toast:not(:empty)::before { content:""; width:7px; height:12px; flex-shrink:0; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); }
   .spike { color:#753b0a; background:#fff0db; }
   @media (max-width:960px), (max-height:540px) {
     .section-picker { display:flex; align-items:center; gap:12px; padding:8px clamp(16px,3vw,52px) 0; }

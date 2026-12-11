@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
 const eveManifest = require.resolve("eve/package.json");
 const eveCli = resolve(dirname(eveManifest), require(eveManifest).bin.eve);
+if (existsSync(".env.local") && process.env.SUPPORT_DEMO_MODE !== "1") process.loadEnvFile(".env.local");
 
 const children = [];
 let stopping = false;
