@@ -1,5 +1,5 @@
 import { defineTool } from "eve/tools";
-import { always } from "eve/tools/approval";
+import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
 import { appendAuditLog, loadStore, saveStore } from "../lib/store";
 import { dispatchEmail } from "../lib/mailer";
@@ -7,7 +7,7 @@ import { dispatchEmail } from "../lib/mailer";
 export default defineTool({
   description:
     "Send an outbound email reply to a customer after Human-in-the-Loop approval. Hard-blocked in code on any LEGAL_HOLD case or stale case version.",
-  approval: always(),
+  approval: operatorApproval,
   inputSchema: z.object({
     caseId: z.string(),
     caseVersion: z.number().int().min(1),
@@ -25,10 +25,10 @@ export default defineTool({
         reason: "HARD BLOCK: Case is under LEGAL_HOLD. Agent is prohibited from emailing a law firm or legal notice sender.",
       };
     }
-    if (c && c.version > caseVersion) {
+    if (!c || c.version !== caseVersion) {
       return {
         sent: false,
-        reason: `STALE VERSION BLOCK: Email draft targeted v${caseVersion}, but Case ${caseId} is now v${c.version}. Re-draft against latest customer intent.`,
+        reason: `STALE VERSION BLOCK: Email draft targeted v${caseVersion}, but Case ${caseId} is at version ${c?.version ?? "unknown"}. Re-draft against latest customer intent.`,
       };
     }
 
@@ -57,14 +57,15 @@ export default defineTool({
     saveStore(updatedStore);
 
     appendAuditLog({
-      event: "customer_email_sent",
+      event: "customer_email_dispatch_recorded",
       caseId,
       toEmail,
       deliveryMode: sentRecord.deliveryMode,
     });
 
     return {
-      sent: true,
+      sent: sentRecord.status === "provider_accepted" || sentRecord.status === "delivered",
+      status: sentRecord.status,
       emailId: sentRecord.emailId,
       deliveryMode: sentRecord.deliveryMode,
       to: sentRecord.to,

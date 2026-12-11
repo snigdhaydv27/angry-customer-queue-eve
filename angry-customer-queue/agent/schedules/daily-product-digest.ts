@@ -52,7 +52,7 @@ export default defineSchedule({
     const title = `EOD Product & Queue Digest (${store.cases.length} Unified Cases)`;
 
     const slackSent = await dispatchSlackWebhook(title, body, "#product-digest");
-    await dispatchEmail({
+    const email = await dispatchEmail({
       to: process.env.ALERT_TO_EMAIL || "product-team@brand-ops.local",
       subject: `[EOD DIGEST] ${title}`,
       body,
@@ -69,7 +69,8 @@ export default defineSchedule({
       body,
       createdAt: new Date().toISOString(),
       deliveredToSlack: slackSent,
-      deliveredToEmail: true,
+      emailId: email.emailId,
+      deliveredToEmail: email.status === "delivered",
     });
     saveStore(latest);
   },

@@ -1,12 +1,12 @@
 import { defineTool } from "eve/tools";
-import { always } from "eve/tools/approval";
+import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
 import { appendAuditLog, loadStore, saveStore } from "../lib/store";
 
 export default defineTool({
   description:
     "Publish a drafted public reply to Instagram or X (Twitter). ALWAYS pauses for Human-in-the-Loop approval before execution. Hard-blocked on legalHold cases or stale case versions.",
-  approval: always(),
+  approval: operatorApproval,
   inputSchema: z.object({
     caseId: z.string(),
     caseVersion: z.number().int().min(1),
@@ -24,10 +24,10 @@ export default defineTool({
         reason: "HARD BLOCK: Case is under LEGAL_HOLD. No public reply allowed.",
       };
     }
-    if (c && c.version > caseVersion) {
+    if (!c || c.version !== caseVersion) {
       return {
         posted: false,
-        reason: `STALE VERSION BLOCK: Draft targeted v${caseVersion}, but Case ${caseId} is now v${c.version}. Re-draft required.`,
+        reason: `STALE VERSION BLOCK: Draft targeted v${caseVersion}, but Case ${caseId} is at version ${c?.version ?? "unknown"}. Re-draft required.`,
       };
     }
 
@@ -45,11 +45,10 @@ export default defineTool({
       decidedAt: new Date().toISOString(),
       decidedBy: "Human Approver (HITL)",
     });
-    if (c) c.status = "awaiting_hitl";
     saveStore(store);
 
     appendAuditLog({
-      event: "public_reply_approved_and_posted",
+      event: "public_reply_approved_demo",
       actionId,
       caseId,
       platform,
@@ -57,7 +56,8 @@ export default defineTool({
     });
 
     return {
-      posted: true,
+      posted: false,
+      status: "approved_demo",
       actionId,
       platform,
       targetHandle,

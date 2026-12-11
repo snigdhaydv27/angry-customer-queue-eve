@@ -35,16 +35,8 @@ export function computeDeterministicPriority(params: {
   const { dimensions, channel, followers = 0, likes = 0, messageCount, recordConflict, intentFlippedToCancel } = params;
   const guardrails: string[] = [];
 
-  if (dimensions.suspectedQueueGaming) {
-    guardrails.push("QUEUE_GAMING_DAMPENED", "HUMAN_REVIEW_REQUIRED");
-    return {
-      priorityTier: "P2_STANDARD",
-      tierRank: 2,
-      subScore: 55,
-      legalHold: false,
-      guardrailsApplied: guardrails,
-    };
-  }
+  const legalHold = dimensions.legalRegulatory === "formal_notice";
+  if (legalHold) guardrails.push("LEGAL_HARD_SILENCE", "ALL_OUTBOUND_REPLIES_BLOCKED", "LEGAL_TEAM_ONLY");
 
   // Tier 0A: Physical Safety (Highest absolute rank)
   if (dimensions.physicalSafety === "critical") {
@@ -53,14 +45,13 @@ export function computeDeterministicPriority(params: {
       priorityTier: "P0_SAFETY",
       tierRank: 0,
       subScore: 1000,
-      legalHold: false,
+      legalHold,
       guardrailsApplied: guardrails,
     };
   }
 
   // Tier 0B: Formal Legal Notice (HARD SILENCE)
-  if (dimensions.legalRegulatory === "formal_notice") {
-    guardrails.push("LEGAL_HARD_SILENCE", "ALL_OUTBOUND_REPLIES_BLOCKED", "LEGAL_TEAM_ONLY");
+  if (legalHold) {
     return {
       priorityTier: "P0_LEGAL",
       tierRank: 0,
@@ -90,10 +81,15 @@ export function computeDeterministicPriority(params: {
     return {
       priorityTier: "P1_FRAUD",
       tierRank: 1,
-      subScore: 900 + (isPublic ? 50 : 0) + Math.round(Math.log10(followers + 1) * 10),
+      subScore: dimensions.staffFraudMisconduct === "clear" ? 950 : 900,
       legalHold: false,
       guardrailsApplied: guardrails,
     };
+  }
+
+  if (dimensions.suspectedQueueGaming) {
+    guardrails.push("QUEUE_GAMING_DAMPENED", "HUMAN_REVIEW_REQUIRED");
+    return { priorityTier: "P2_STANDARD", tierRank: 2, subScore: 55, legalHold: false, guardrailsApplied: guardrails };
   }
 
   // Tier 1B: Viral / High-Reach Public PR Risk (Popularity scaled logarithmically inside Tier 1)
@@ -141,7 +137,7 @@ export function computeDeterministicPriority(params: {
   return {
     priorityTier: "P2_STANDARD",
     tierRank: 2,
-    subScore: 300 + messageCount * 30 + (isPublic ? Math.round(Math.log10(followers + 1) * 10) : 0),
+    subScore: 300 + messageCount * 30,
     legalHold: false,
     guardrailsApplied: guardrails,
   };

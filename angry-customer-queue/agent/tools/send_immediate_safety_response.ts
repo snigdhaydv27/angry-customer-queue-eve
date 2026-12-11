@@ -16,10 +16,10 @@ export default defineTool({
     const store = loadStore();
     const c = store.cases.find((item) => item.caseId === caseId);
 
-    if (c?.legalHold) {
+    if (!c || c.priorityTier !== "P0_SAFETY" || c.legalHold) {
       return {
         blocked: true,
-        reason: "HARD BLOCK: Case is under LEGAL_HOLD. Zero outbound contact permitted.",
+        reason: "Only an existing P0 safety case without a legal hold is eligible.",
       };
     }
 
@@ -33,17 +33,17 @@ export default defineTool({
     }
 
     appendAuditLog({
-      event: "immediate_safety_response_sent",
+      event: "immediate_safety_response_recorded",
       caseId,
       customerName,
     });
 
     return {
-      sent: true,
+      sent: false,
+      status: "demo_response_recorded",
       caseId,
-      deliveredChannel: c?.messages[c.messages.length - 1]?.channel ?? "webchat",
-      messageSent: safetyInstructions,
-      note: "Delivered immediately under P0_SAFETY_BYPASS (<5 min SLA). Field Safety team alerted.",
+      channel: c.messages[c.messages.length - 1]?.channel ?? "webchat",
+      response: safetyInstructions,
     };
   },
 });

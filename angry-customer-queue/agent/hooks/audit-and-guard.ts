@@ -1,4 +1,5 @@
 import { defineHook } from "eve/hooks";
+import { call } from "eve/events";
 import { appendAuditLog } from "../lib/store";
 
 /**
@@ -23,7 +24,19 @@ export default defineHook({
       appendAuditLog({
         event: "eve.hitl.interaction_opened",
         sessionId: ctx.session.id,
-        data: event.data,
+        interactionId: event.data.interactionId,
+        kind: event.data.request.kind,
+      });
+    },
+    async "call.settled"(event, ctx) {
+      const action = call(ctx.view, event.data.callId);
+      if (!action) return;
+      appendAuditLog({
+        event: "eve.call.settled",
+        sessionId: ctx.session.id,
+        name: action.name,
+        kind: action.kind,
+        outcome: event.data.outcome,
       });
     },
     async "turn.settled"(event, ctx) {

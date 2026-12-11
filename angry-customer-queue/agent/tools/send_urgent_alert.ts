@@ -1,7 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { appendAuditLog, loadStore, saveStore, type PriorityTier } from "../lib/store";
-import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
+import { loadStore } from "../lib/store";
+import { escalate } from "../lib/escalations";
 
 export default defineTool({
   description:
@@ -30,48 +30,15 @@ export default defineTool({
     sendEmailNotification: z.boolean().optional().default(true),
   }),
   async execute({ caseId, targetChannel, priorityTier, title, body, sendEmailNotification }) {
-    const slackSent = await dispatchSlackWebhook(title, body, targetChannel);
-    let emailRecord = null;
-
-    if (sendEmailNotification) {
-      emailRecord = await dispatchEmail({
-        to: process.env.ALERT_TO_EMAIL || `${targetChannel.slice(1)}@brand-ops.local`,
-        subject: `[${priorityTier}] [${targetChannel}] ${title}`,
-        body,
-        category: targetChannel === "#product-digest" ? "daily_digest" : "team_alert",
-        caseId: caseId ?? null,
-      });
-    }
-
-    const store = loadStore();
-    const alert = {
-      alertId: `ALERT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      caseId: caseId ?? null,
-      targetChannel,
-      priorityTier: priorityTier as PriorityTier | "SCHEDULE_DIGEST",
-      title,
-      body,
-      createdAt: new Date().toISOString(),
-      deliveredToSlack: slackSent,
-      deliveredToEmail: Boolean(emailRecord),
-    };
-    store.alerts.unshift(alert);
-    saveStore(store);
-
-    appendAuditLog({
-      event: "urgent_alert_dispatched",
-      alertId: alert.alertId,
-      targetChannel,
-      priorityTier,
-      caseId: caseId ?? null,
-      emailDeliveryMode: emailRecord?.deliveryMode ?? "none",
-    });
-
+    const alert = await escalate({ caseId: caseId ?? null, targetChannel, priorityTier, title, body, sendEmailNotification });
+    const emailRecord = loadStore().outbox.find((email) => email.emailId === alert.emailId);
     return {
       ok: true,
       alertId: alert.alertId,
       targetChannel,
-      deliveredToSlack: slackSent,
+      deliveredToSlack: alert.deliveredToSlack,
+      emailStatus: emailRecord?.status ?? "skipped",
+      providerMessageId: emailRecord?.providerMessageId,
       emailDeliveryMode: emailRecord?.deliveryMode ?? "skipped",
       emailId: emailRecord?.emailId ?? null,
     };

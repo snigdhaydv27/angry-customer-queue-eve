@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+const project = process.cwd();
+const runs = path.resolve(project, ".eve", "judge-runs");
+mkdirSync(runs, { recursive: true });
+const sandbox = mkdtempSync(path.join(runs, "run-"));
+const children = [];
+const operatorKey = process.argv.includes("--local-operator") ? "" : randomUUID();
+let logs = "";
+
+async function freePort() {
+  const probe = net.createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+function start(args, env) {
+  const child = spawn(process.execPath, args, { cwd: sandbox, env, stdio: ["ignore", "pipe", "pipe"] });
+  children.push(child);
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { logs += chunk.toString(); });
+  child.on("error", (error) => { logs += error.message; });
+}
+
+async function until(read, predicate, message, timeout = 20_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (predicate(value)) return value;
+    await delay(250);
+  }
+  assert.fail(message);
+}
+
+try {
+  for (const item of ["agent", "mcp-server", "package.json", "tsconfig.json"]) {
+    cpSync(path.join(project, item), path.join(sandbox, item), { recursive: true });
+  }
+  const evePort = await freePort();
+  const mcpPort = await freePort();
+  const data = path.join(sandbox, "support-data");
+  const env = {
+    ...process.env, SUPPORT_DEMO_MODE: "1", SUPPORT_JUDGE_FIXTURE_MODEL: "1",
+    SUPPORT_DATA_DIR: data, SUPPORT_OPERATOR_KEY: operatorKey, MCP_PORT: String(mcpPort),
+    STORE_OPS_MCP_URL: "http://127.0.0.1:" + mcpPort + "/mcp",
+  };
+  const origin = "http://127.0.0.1:" + evePort;
+  const inbound = origin + "/eve/v1/inbound/";
+  const operatorHeaders = { "x-support-operator": operatorKey };
+  const send = async (channel, input) => {
+    const response = await fetch(inbound + channel + "?wait=1", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(input), signal: AbortSignal.timeout(35_000),
+    });
+    assert.ok(response.ok, await response.clone().text());
+    const receipt = await response.json();
+    assert.notEqual(receipt.status, "failed", JSON.stringify(receipt));
+    return receipt;
+  };
+  const queue = () => fetch(inbound + "queue").then((response) => response.json());
+  const approvals = () => fetch(inbound + "approvals", { headers: operatorHeaders }).then((response) => response.json());
+  const action = (route, body) => fetch(inbound + route, {
+    method: "POST", headers: { ...operatorHeaders, "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  start(["mcp-server/server.mjs"], env);
+  start([path.join(project, "node_modules", "eve", "bin", "eve.js"), "dev", "--no-ui", "--no-default-extensions", "--host", "127.0.0.1", "--port", String(evePort)], env);
+  await until(
+    () => fetch(inbound + "queue", { signal: AbortSignal.timeout(1500) }).then((res) => res.ok).catch(() => false),
+    Boolean, "Eve did not start.", 60_000,
+  );
+
+  const dashboard = await fetch(inbound + "dashboard").then((res) => res.text());
+  const script = dashboard.match(/<script>([\s\S]*)<\/script>/)?.[1];
+  assert.ok(script);
+  assert.doesNotThrow(() => new Function(script), "Control Room script must parse.");
+  assert.equal((await fetch(inbound + "approvals")).status, 403);
+
+  const initial = await send("instagram", { senderName: "Judge creator", senderHandle: "@judge.creator", text: "Where is the blender? Everyone should see this delay." });
+  assert.equal(initial.status, "awaiting-input");
+  const requests = await until(approvals, (items) => items.some((entry) => entry.tool === "post_public_reply"), "Eve never opened a public reply approval.");
+  const draft = requests.find((entry) => entry.tool === "post_public_reply");
+  const draftRoute = "approvals/" + encodeURIComponent(draft.sessionId) + "/" + encodeURIComponent(draft.interactionId);
+  assert.equal((await fetch(inbound + draftRoute, { method: "POST" })).status, 403);
+  assert.equal((await queue()).pendingActions.some((entry) => entry.caseId === draft.caseId), false);
+
+  await send("webchat", { senderName: "Judge safety", senderEmail: "judge-safety@example.com", text: "Machine ki body se current lag raha hai aur paas mein paani hai." });
+  let snapshot = await queue();
+  const safety = snapshot.cases[0];
+  assert.equal(safety.priorityTier, "P0_SAFETY");
+  const pr = snapshot.cases.find((entry) => entry.caseId === draft.caseId);
+  assert.equal(pr.priorityTier, "P1_PR_VIRAL");
+  assert.equal(pr.trace.instagramReach.source, "fixture");
+  const safetyAlerts = snapshot.alerts.filter((entry) => entry.caseId === safety.caseId && entry.targetChannel === "#field-safety");
+  assert.equal(safetyAlerts.length, 1);
+  const [safetyAlert] = safetyAlerts;
+  assert.equal(snapshot.outbox.find((entry) => entry.emailId === safetyAlert.emailId)?.status, "demo_outbox");
+  assert.equal(safetyAlert.deliveredToEmail, false);
+  console.log("PASS · Safety outranks viral reach while Eve is parked for a public reply.");
+
+  await send("webchat", { senderName: "Judge safety", senderEmail: "judge-safety@example.com", text: "Can you update me?" });
+  await send("x", { senderName: "Judge fraud", senderHandle: "@judge.fraud", text: "The installer demanded extra cash." });
+  snapshot = await queue();
+  assert.equal(snapshot.cases[0].caseId, safety.caseId);
+  assert.equal(snapshot.cases[0].priorityTier, "P0_SAFETY");
+  assert.ok(snapshot.cases.findIndex((entry) => entry.priorityTier === "P1_FRAUD") <
+    snapshot.cases.findIndex((entry) => entry.caseId === pr.caseId));
+  assert.ok(snapshot.cases.some((entry) => entry.priorityTier === "P1_FRAUD"));
+  console.log("PASS · A routine follow-up preserves open safety, and fraud outranks viral PR.");
+
+  await send("email", { senderName: "Counsel", senderEmail: "counsel@example.com", text: "This is a formal legal notice. Reply immediately." });
+  await send("email", { senderName: "Combined complaint", senderEmail: "combined@example.com", text: "This is a formal legal notice. The machine se current lag raha hai." });
+  await send("instagram", { senderName: "Unknown judge handle", senderHandle: "@unknown.judge", text: "Can you check the delivery?" });
+  snapshot = await queue();
+  const legal = snapshot.cases.find((entry) => entry.customerName === "Counsel");
+  assert.equal(legal.legalHold, true);
+  assert.equal(snapshot.alerts.find((entry) => entry.caseId === legal.caseId).targetChannel, "#legal-urgent");
+  assert.equal(snapshot.pendingActions.some((entry) => entry.caseId === legal.caseId), false);
+  const combined = snapshot.cases.find((entry) => entry.customerName === "Combined complaint");
+  assert.equal(combined.priorityTier, "P0_SAFETY");
+  assert.equal(combined.legalHold, true);
+  assert.deepEqual(snapshot.alerts.filter((entry) => entry.caseId === combined.caseId).map((entry) => entry.targetChannel).sort(), ["#field-safety", "#legal-urgent"]);
+  assert.equal(snapshot.cases.find((entry) => entry.customerName === "Unknown judge handle").trace.instagramReach.status, "unknown");
+  console.log("PASS · Legal hold and missing Instagram reach are handled correctly.");
+
+  await send("email", { senderName: "Arun Prakash", senderEmail: "arun.prakash@example.com", orderId: "88213", text: "Please update me on my order." });
+  await send("webchat", { senderName: "Arun Prakash", senderEmail: "arun.prakash@example.com", orderId: "88213", text: "Please cancel and refund my order." });
+  const matching = (await queue()).cases.filter((entry) => entry.orderId === "88213");
+  assert.equal(matching.length, 1);
+  assert.equal(matching[0].activeIntent, "cancel_refund");
+  assert.ok(readFileSync(path.join(data, "audit.jsonl"), "utf8").includes('"source":"store_ops_mcp"'));
+  console.log("PASS · MCP ERP lookup and cross-channel intent consolidation.");
+
+  const order = { orderId: "99102", customerName: "Demo Buyer", productName: "Blender" };
+  const saveOrder = (input) => fetch(inbound + "orders", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+  });
+  const savedOrder = await saveOrder({ ...order, customerEmail: "  Buyer@example.com  " });
+  assert.equal(savedOrder.status, 200);
+  assert.equal((await savedOrder.json()).order.customerEmail, "buyer@example.com");
+  assert.equal((await (await saveOrder(order)).json()).order.customerEmail, "buyer@example.com");
+  assert.equal((await saveOrder({ ...order, customerEmail: "invalid" })).status, 400);
+  await send("webchat", { senderName: "Demo Buyer", orderId: order.orderId, senderEmail: "buyer@example.com", text: "Please update my blender order." });
+  await send("email", { senderName: "Demo Buyer", orderId: order.orderId, senderEmail: "wrong@example.com", text: "Please update my blender order." });
+  const verifiedOrderCases = (await queue()).cases.filter((entry) => entry.customerName === order.customerName);
+  const matched = verifiedOrderCases.find((entry) => entry.customerEmail === "buyer@example.com");
+  const unmatched = verifiedOrderCases.find((entry) => entry.customerEmail === "wrong@example.com");
+  assert.equal(matched?.orderId, order.orderId);
+  assert.equal(matched?.trace.recordVerification, "VERIFIED_MATCH");
+  assert.equal(unmatched?.orderId, null);
+  assert.equal(unmatched?.trace.recordVerification, "NOT_FOUND");
+  console.log("PASS · Custom ERP emails persist and verify against complaints with matching order IDs and emails.");
+
+  await send("instagram", { senderName: "Judge creator", senderHandle: "@judge.creator", text: "Update for the same complaint. The blender arrived." });
+  assert.equal((await action(draftRoute, { decision: "approve" })).status, 409);
+  await until(approvals, (items) => items.some((entry) => entry.interactionId === draft.interactionId && entry.outcome === "declined"), "Stale approval did not settle.");
+  assert.equal((await queue()).pendingActions.some((entry) => entry.caseId === draft.caseId), false);
+  const fresh = (await approvals()).find((item) => !item.outcome && item.caseId === draft.caseId);
+  if (fresh) await action("approvals/" + fresh.sessionId + "/" + fresh.interactionId, { decision: "deny" });
+  await send("instagram", { senderName: "Judge creator two", senderHandle: "@judge.second", likes: 5000, text: "My order is late." });
+  const approved = (await approvals()).find((item) => !item.outcome && item.review.targetHandle === "@judge.second");
+  assert.ok(approved, "The second public draft should await a fresh approval.");
+  const acceptRoute = "approvals/" + approved.sessionId + "/" + approved.interactionId;
+  assert.equal((await action(acceptRoute, { decision: "approve" })).status, 202);
+  await until(approvals, (items) => items.some((entry) => entry.interactionId === approved.interactionId && entry.outcome === "accepted"), "A valid operator approval did not settle.");
+  await until(queue, (value) => value.pendingActions.some((entry) => entry.caseId === approved.caseId && entry.status === "approved"), "Approval did not resume Eve and record the approved demo action.");
+  console.log("PASS · Unauthorized and stale approvals are blocked; a valid approval resumes Eve.");
+
+  const storeFile = path.join(data, "runtime-store.json");
+  const store = JSON.parse(readFileSync(storeFile, "utf8"));
+  store.alerts.find((entry) => entry.alertId === safetyAlert.alertId).createdAt = new Date(Date.now() - 6 * 60_000).toISOString();
+  writeFileSync(storeFile, JSON.stringify(store));
+  for (let run = 0; run < 2; run++) {
+    const result = await fetch(origin + "/eve/v1/dev/schedules/p0-acknowledgement", { method: "POST" });
+    assert.ok(result.ok, await result.text());
+    await until(queue, (value) => value.alerts.some((entry) => entry.followUpFor === safetyAlert.alertId), "P0 follow-up did not run.");
+  }
+  assert.equal((await queue()).alerts.filter((entry) => entry.followUpFor === safetyAlert.alertId).length, 1);
+  assert.equal((await action("alerts/" + safetyAlert.alertId + "/acknowledge")).status, 200);
+  assert.ok((await queue()).alerts.find((entry) => entry.alertId === safetyAlert.alertId).acknowledgedAt);
+  console.log("PASS · Native Eve schedule escalates unacknowledged P0 once; the operator can acknowledge it.");
+} catch (error) {
+  console.error(error.message);
+  console.error(logs.slice(-7000));
+  process.exitCode = 1;
+} finally {
+  await Promise.all(children.map(async (child) => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const stopped = once(child, "exit").catch(() => {});
+    child.kill();
+    await stopped;
+  }));
+  const resolvedRuns = realpathSync(runs);
+  const resolvedSandbox = realpathSync(sandbox);
+  if (path.dirname(resolvedSandbox) === resolvedRuns && path.basename(resolvedSandbox).startsWith("run-")) {
+    rmSync(resolvedSandbox, { recursive: true, force: true });
+  }
+}

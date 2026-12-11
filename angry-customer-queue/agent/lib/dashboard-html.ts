@@ -20,6 +20,7 @@ export function renderControlRoomHtml(): string {
       <div class="actions">
         <button id="morningBatch" onclick="fireAllMorningQueue()">Run morning queue (8)</button>
         <button onclick="triggerSchedule('sla-sweep')">Run SLA sweep</button>
+        <button onclick="triggerSchedule('p0-acknowledgement')">Check P0 acknowledgements</button>
         <button onclick="triggerSchedule('daily-product-digest')">Run EOD digest</button>
         <button class="danger" onclick="resetDemo()">Reset store</button>
       </div>
@@ -36,6 +37,7 @@ export function renderControlRoomHtml(): string {
     </select>
   </nav>
   <div id="statusBar" class="status-bar" role="status" hidden></div>
+  <div id="successToast" class="success-toast" role="status" aria-atomic="true"></div>
   <main class="grid" data-section="compose">
       <section class="card compose" id="compose" aria-labelledby="composeTitle">
         <h2 id="composeTitle">New complaint</h2>
@@ -68,7 +70,7 @@ export function renderControlRoomHtml(): string {
         </div>
         <div class="row">
           <div>
-            <label for="c_followers">Followers (IG/X)</label>
+            <label for="c_followers">Demo follower count (IG/X)</label>
             <input id="c_followers" type="number" value="0" />
           </div>
           <div>
@@ -93,10 +95,12 @@ export function renderControlRoomHtml(): string {
           <div class="ops-nav" role="group" aria-label="Operations views">
             <button aria-controls="casesPanel" aria-pressed="true" onclick="showPanel(this)">Priority queue</button>
             <button aria-controls="alertsPanel" aria-pressed="false" onclick="showPanel(this)">Team alerts</button>
+            <button aria-controls="approvalsPanel" aria-pressed="false" onclick="showPanel(this)">Approvals <span id="approvalCount"></span></button>
             <button aria-controls="outboxPanel" aria-pressed="false" onclick="showPanel(this)">Email outbox</button>
           </div>
           <section class="ops-panel" id="casesPanel" aria-label="Priority queue"><h2>Cases by risk</h2><div id="spikesBox"></div><div class="queue-list" id="queueList" tabindex="0" role="region" aria-label="Cases by risk">Loading queue…</div></section>
           <section class="ops-panel" id="alertsPanel" aria-label="Team alerts" hidden><h2>Team alerts</h2><div class="record-list" tabindex="0" id="alertsList" role="region" aria-label="Alert list"></div></section>
+          <section class="ops-panel" id="approvalsPanel" aria-label="Approvals" hidden><h2>Review requested actions</h2><label>Operator key <input id="operatorKey" type="password" autocomplete="off" placeholder="Optional on localhost"></label> <button onclick="refresh()">Load approvals</button><div class="record-list" id="approvalsList" aria-live="polite"></div></section>
           <section class="ops-panel" id="outboxPanel" aria-label="Email outbox" hidden><h2>Email outbox</h2><div class="record-list" tabindex="0" id="outboxList" role="region" aria-label="Outbound messages"></div></section>
         </section>
       </div>
@@ -121,6 +125,9 @@ export function renderControlRoomHtml(): string {
           <div><label for="o_id">Order ID</label><input id="o_id" placeholder="99101" /></div>
           <div><label for="o_name">Customer Name</label><input id="o_name" placeholder="Rohan K." /></div>
         </div>
+        <label for="o_email">Customer email</label>
+        <input id="o_email" type="email" placeholder="rohan@example.com" aria-describedby="o_email_help" />
+        <p class="sub" id="o_email_help">Use the same email on the complaint. Leave this blank to use the demo order’s default email.</p>
         <div class="row">
           <div><label for="o_prod">Product</label><input id="o_prod" placeholder="CrispPro Air Fryer" /></div>
           <div><label for="o_status">Status</label>
@@ -140,7 +147,8 @@ export function renderControlRoomHtml(): string {
           </div>
           <div><label for="o_amt">Amount (₹)</label><input id="o_amt" type="number" value="4999" /></div>
         </div>
-        <button class="submit" onclick="seedOrder()">Save test order</button>
+        <button id="saveTestOrder" class="submit" onclick="seedOrder()">Save test order</button>
+        <p id="seedOrderError" class="form-error" role="alert" hidden></p>
         </div>
       </details>
       </aside>
@@ -180,6 +188,14 @@ function setStatus(msg) {
   const el = document.getElementById("statusBar");
   el.hidden = false;
   el.textContent = msg;
+}
+
+let successToastTimer;
+function showSuccessToast(message) {
+  const toast = document.getElementById("successToast");
+  clearTimeout(successToastTimer);
+  toast.textContent = message;
+  successToastTimer = setTimeout(() => { toast.textContent = ""; }, 4500);
 }
 
 async function submitComplaint(payload, waitForReply) {
@@ -246,21 +262,47 @@ async function sendCustomComplaint() {
 }
 
 async function seedOrder() {
-  const orderId = document.getElementById("o_id").value.trim();
-  if (!orderId) return alert("Order ID required");
-  await fetch("/eve/v1/inbound/orders", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      orderId,
-      customerName: document.getElementById("o_name").value.trim() || "Custom Judge Customer",
-      productName: document.getElementById("o_prod").value.trim() || "Home Appliance",
-      status: document.getElementById("o_status").value,
-      refundStatus: document.getElementById("o_refund").value,
-      amountInr: Number(document.getElementById("o_amt").value || 2999)
-    })
-  });
-  setStatus("ERP Order #" + orderId + " saved to live store.");
+  const button = document.getElementById("saveTestOrder");
+  if (button.disabled) return;
+  const errorMessage = document.getElementById("seedOrderError");
+  const orderField = document.getElementById("o_id");
+  const emailField = document.getElementById("o_email");
+  const orderId = orderField.value.trim();
+  errorMessage.hidden = true;
+  if (!orderId) {
+    errorMessage.textContent = "Enter an order ID.";
+    errorMessage.hidden = false;
+    orderField.focus();
+    return;
+  }
+  if (!emailField.reportValidity()) return;
+  button.disabled = true;
+  try {
+    const response = await fetch("/eve/v1/inbound/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderId,
+        customerEmail: emailField.value.trim(),
+        customerName: document.getElementById("o_name").value.trim() || "Custom Judge Customer",
+        productName: document.getElementById("o_prod").value.trim() || "Home Appliance",
+        status: document.getElementById("o_status").value,
+        refundStatus: document.getElementById("o_refund").value,
+        amountInr: Number(document.getElementById("o_amt").value || 2999)
+      })
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok || !result.order?.orderId) {
+      throw new Error(result?.error || "Could not save the test order. Try again.");
+    }
+    emailField.value = result.order.customerEmail;
+    showSuccessToast("Demo order #" + result.order.orderId + " saved.");
+  } catch (error) {
+    errorMessage.textContent = error instanceof TypeError ? "Could not reach Eve. Try again." : error.message;
+    errorMessage.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function triggerSchedule(name) {
@@ -304,6 +346,28 @@ function fitVisibleListsToTwoItems() {
 
 window.addEventListener("resize", fitVisibleListsToTwoItems);
 
+function operatorHeaders() {
+  return { "content-type": "application/json", "x-support-operator": document.getElementById("operatorKey").value };
+}
+
+document.getElementById("operations").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-operator-path]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const response = await fetch("/eve/v1/inbound/" + button.dataset.operatorPath, {
+      method: "POST", headers: operatorHeaders(),
+      body: button.dataset.decision ? JSON.stringify({ decision: button.dataset.decision }) : null,
+    });
+    setStatus(response.ok ? "Request recorded. The Control Room will update shortly." : await response.text());
+  } catch {
+    setStatus("Could not reach Eve. Try again.");
+  } finally {
+    button.disabled = false;
+    refresh();
+  }
+});
+
 async function refresh() {
   try {
     const res = await fetch("/eve/v1/inbound/queue");
@@ -333,6 +397,7 @@ async function refresh() {
           '<div><strong>Decision Trace:</strong> Lang=' + esc(c.trace?.languageDetected) + ' | Tone=' + esc(c.trace?.tone) + ' | Record=' + esc(c.trace?.recordVerification) + ' | Link=' + esc(c.trace?.identityLinkStatus) + '</div>' +
           (c.trace?.toneVsRiskOverride ? '<div style="color:#942d24;"><strong>Tone vs Risk:</strong> ' + esc(c.trace.toneVsRiskOverride) + '</div>' : '') +
           '<div><strong>Why:</strong> ' + esc(c.trace?.reasoningSummary) + '</div>' +
+          (c.trace?.instagramReach ? '<div><strong>Instagram reach:</strong> ' + esc(c.trace.instagramReach.status) + ' · ' + esc(c.trace.instagramReach.source) + (c.trace.instagramReach.followers == null ? '' : ' · ' + esc(c.trace.instagramReach.followers) + ' followers') + '</div>' : '') +
           '<div>' + guards + '</div>' +
         '</div>' +
       '</div>';
@@ -341,18 +406,39 @@ async function refresh() {
       '<div class="case-item">' +
         '<div class="case-head"><strong>' + esc(a.targetChannel) + '</strong><span class="badge ' + esc(a.priorityTier) + '">' + esc(a.priorityTier) + '</span></div>' +
         '<div style="font-size:12px;margin-top:4px;font-weight:600;">' + esc(a.title) + '</div>' +
+        '<div class="meta">' + esc(a.caseId || '') + ' · ' + esc(a.createdAt) + '</div>' +
         '<pre>' + esc(a.body) + '</pre>' +
+        (a.acknowledgedAt ? '<div class="meta">Acknowledged at ' + esc(a.acknowledgedAt) + '</div>' :
+          '<button data-operator-path="alerts/' + esc(encodeURIComponent(a.alertId)) + '/acknowledge">Acknowledge alert</button>') +
       '</div>'
     ).join("") || '<div class="sub">No team alerts yet.</div>';
 
     document.getElementById("outboxList").innerHTML = (data.outbox || []).slice(0, 10).map(m =>
       '<div class="case-item">' +
-        '<div class="case-head"><strong>' + esc(m.subject) + '</strong><span class="pill">' + esc(m.deliveryMode) + '</span></div>' +
+        '<div class="case-head"><strong>' + esc(m.subject) + '</strong><span class="pill">' + esc(m.status || m.deliveryMode) + '</span></div>' +
         '<div class="meta">To: ' + esc(m.to) + '</div>' +
+        (m.providerMessageId ? '<div class="meta">Provider message ID: ' + esc(m.providerMessageId) + '</div>' : '') +
+        (m.error ? '<div class="meta">' + esc(m.error) + '</div>' : '') +
         '<pre>' + esc(m.body) + '</pre>' +
+        (m.deliveryMode === 'resend' && m.providerMessageId ?
+          '<button data-operator-path="outbox/' + esc(encodeURIComponent(m.emailId)) + '/receipt">Check delivery</button>' : '') +
       '</div>'
     ).join("") || '<div class="sub">No outbound emails yet.</div>';
     fitVisibleListsToTwoItems();
+    const response = await fetch('/eve/v1/inbound/approvals', { headers: operatorHeaders() });
+    const approvals = response.ok ? await response.json() : [];
+    const openCount = approvals.filter(a => !a.outcome).length;
+    document.getElementById('approvalCount').textContent = openCount ? '(' + openCount + ')' : '';
+    document.getElementById('approvalsList').innerHTML = approvals.slice(0, 12).map(a => {
+      const url = 'approvals/' + encodeURIComponent(a.sessionId) + '/' + encodeURIComponent(a.interactionId);
+      const fields = Object.entries(a.review).filter(([key]) => key !== 'caseId' && key !== 'caseVersion');
+      return '<div class="case-item"><div class="case-head"><strong>' + esc(a.caseId) +
+        ' (v' + esc(a.caseVersion) + ') · ' + esc(a.tool.replaceAll('_', ' ')) + '</strong></div>' +
+        '<pre>' + esc(fields.map(([key, value]) => key + ': ' + value).join('\\n')) + '</pre>' +
+        (a.outcome ? '<span class="pill">' + esc(a.outcome) + '</span>' :
+          '<button data-operator-path="' + esc(url) + '" data-decision="approve">Approve</button> ' +
+          '<button data-operator-path="' + esc(url) + '" data-decision="deny">Deny</button>') + '</div>';
+    }).join('') || '<div class="sub">' + (response.ok ? 'No approval requests yet.' : 'Enter the operator key to view requests.') + '</div>';
   } catch (e) { console.error(e); }
 }
 
