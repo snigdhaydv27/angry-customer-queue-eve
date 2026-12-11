@@ -95,9 +95,9 @@ export function renderControlRoomHtml(): string {
             <button aria-controls="alertsPanel" aria-pressed="false" onclick="showPanel(this)">Team alerts</button>
             <button aria-controls="outboxPanel" aria-pressed="false" onclick="showPanel(this)">Email outbox</button>
           </div>
-          <section class="ops-panel" id="casesPanel" aria-label="Priority queue"><h2>Cases by risk</h2><div class="scroll-area" tabindex="0" role="region" aria-label="Cases by risk"><div id="spikesBox"></div><div id="queueList">Loading queue…</div></div></section>
-          <section class="ops-panel" id="alertsPanel" aria-label="Team alerts" hidden><h2>Team alerts</h2><div class="scroll-area" tabindex="0" id="alertsList" role="region" aria-label="Alert list"></div></section>
-          <section class="ops-panel" id="outboxPanel" aria-label="Email outbox" hidden><h2>Email outbox</h2><div class="scroll-area" tabindex="0" id="outboxList" role="region" aria-label="Outbound messages"></div></section>
+          <section class="ops-panel" id="casesPanel" aria-label="Priority queue"><h2>Cases by risk</h2><div id="spikesBox"></div><div class="queue-list" id="queueList" tabindex="0" role="region" aria-label="Cases by risk">Loading queue…</div></section>
+          <section class="ops-panel" id="alertsPanel" aria-label="Team alerts" hidden><h2>Team alerts</h2><div class="record-list" tabindex="0" id="alertsList" role="region" aria-label="Alert list"></div></section>
+          <section class="ops-panel" id="outboxPanel" aria-label="Email outbox" hidden><h2>Email outbox</h2><div class="record-list" tabindex="0" id="outboxList" role="region" aria-label="Outbound messages"></div></section>
         </section>
       </div>
       <aside class="extras">
@@ -160,6 +160,9 @@ function showPanel(selected) {
     button.setAttribute("aria-pressed", String(button === selected));
     document.getElementById(button.getAttribute("aria-controls")).hidden = button !== selected;
   }
+  const activePanel = document.getElementById(selected.getAttribute("aria-controls"));
+  const list = activePanel.querySelector(".queue-list, .record-list");
+  if (list) fitListToTwoItems(list);
 }
 
 const PRESETS = [
@@ -280,6 +283,27 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 }
 
+function fitListToTwoItems(list) {
+  const previousScrollTop = list.scrollTop;
+  list.style.maxHeight = "none";
+  list.scrollTop = 0;
+  const items = list.querySelectorAll(".case-item");
+  if (items.length > 2) {
+    list.style.maxHeight = (items[1].getBoundingClientRect().bottom - list.getBoundingClientRect().top) + "px";
+  } else {
+    list.style.maxHeight = "";
+  }
+  list.scrollTop = previousScrollTop;
+}
+
+function fitVisibleListsToTwoItems() {
+  for (const list of document.querySelectorAll(".queue-list, .record-list")) {
+    if (list.getClientRects().length) fitListToTwoItems(list);
+  }
+}
+
+window.addEventListener("resize", fitVisibleListsToTwoItems);
+
 async function refresh() {
   try {
     const res = await fetch("/eve/v1/inbound/queue");
@@ -293,7 +317,8 @@ async function refresh() {
       ).join("");
     } else { spikesBox.innerHTML = ""; }
 
-    document.getElementById("queueList").innerHTML = (data.cases || []).map(c => {
+    const queueList = document.getElementById("queueList");
+    queueList.innerHTML = (data.cases || []).map(c => {
       const latest = c.messages[c.messages.length - 1];
       const guards = (c.trace?.guardrailsApplied || []).map(g => '<span class="pill">' + esc(g) + '</span>').join("");
       return '<div class="case-item">' +
@@ -312,7 +337,6 @@ async function refresh() {
         '</div>' +
       '</div>';
     }).join("") || '<div class="sub">Queue empty.</div>';
-
     document.getElementById("alertsList").innerHTML = (data.alerts || []).slice(0, 12).map(a =>
       '<div class="case-item">' +
         '<div class="case-head"><strong>' + esc(a.targetChannel) + '</strong><span class="badge ' + esc(a.priorityTier) + '">' + esc(a.priorityTier) + '</span></div>' +
@@ -328,6 +352,7 @@ async function refresh() {
         '<pre>' + esc(m.body) + '</pre>' +
       '</div>'
     ).join("") || '<div class="sub">No outbound emails yet.</div>';
+    fitVisibleListsToTwoItems();
   } catch (e) { console.error(e); }
 }
 

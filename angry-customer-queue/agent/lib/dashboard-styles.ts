@@ -81,6 +81,7 @@ export const dashboardStyles = `
   .ops-nav button { color:var(--muted); background:transparent; }
   .ops-nav button[aria-pressed=true] { color:#164e40; background:#dfefe5; }
   .ops-panel { padding:18px; min-width:0; }
+  .queue-list,.record-list { overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
   .case-item { border:1px solid var(--line); border-radius:11px; padding:14px; margin-top:10px; overflow-wrap:anywhere; }
   .meta { margin-top:3px; }
   .msg-box { border-left:3px solid #8fc6ab; padding:6px 10px; margin-top:10px; background:#f6f9f7; }
