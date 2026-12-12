@@ -1,6 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { loadStore } from "../lib/store";
+import { eventKeyFromTurn, findEvent, alertUrgentCase } from "../lib/intake";
 import { escalate } from "../lib/escalations";
 
 export default defineTool({
@@ -29,8 +30,27 @@ export default defineTool({
     body: z.string(),
     sendEmailNotification: z.boolean().optional().default(true),
   }),
-  async execute({ caseId, targetChannel, priorityTier, title, body, sendEmailNotification }) {
-    const alert = await escalate({ caseId: caseId ?? null, targetChannel, priorityTier, title, body, sendEmailNotification });
+  async execute({ caseId, targetChannel, priorityTier, title, body, sendEmailNotification }, ctx) {
+    const event = findEvent(loadStore(), eventKeyFromTurn(ctx));
+    if (!event || event.c.caseId !== caseId || event.c.status === "closed")
+      return { ok: false, reason: "Current event required." };
+    if (targetChannel !== "#nandini-triage") {
+      const alerts = await alertUrgentCase(event.c, event.m);
+      const match = alerts.find((a) => a.targetChannel === targetChannel);
+      return match
+        ? { ok: true, alertId: match.alertId, targetChannel }
+        : { ok: false, reason: "No matching incident." };
+    }
+    if (event.c.legalHold) return { ok: false, reason: "Legal hold" };
+    const alert = await escalate({
+      caseId: event.c.caseId,
+      incidentId: event.m.id,
+      targetChannel,
+      priorityTier: event.c.priorityTier,
+      title: "Review " + event.c.caseId,
+      body: "Check the current case in the Control Room.",
+      sendEmailNotification,
+    });
     const emailRecord = loadStore().outbox.find((email) => email.emailId === alert.emailId);
     return {
       ok: true,

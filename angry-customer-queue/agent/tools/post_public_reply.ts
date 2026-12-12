@@ -1,3 +1,4 @@
+import { currentAction } from "../lib/intake";
 import { defineTool } from "eve/tools";
 import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
@@ -14,7 +15,7 @@ export default defineTool({
     targetHandle: z.string(),
     replyText: z.string().max(320),
   }),
-  async execute({ caseId, caseVersion, platform, targetHandle, replyText }) {
+  async execute({ caseId, caseVersion, platform, targetHandle, replyText }, ctx) {
     return updateStore((store) => {
       const c = store.cases.find((item) => item.caseId === caseId);
 
@@ -31,6 +32,13 @@ export default defineTool({
         };
       }
 
+      const last = c.messages.at(-1);
+      if (
+        !currentAction(c, ctx) ||
+        last?.channel !== platform ||
+        last?.senderHandle !== targetHandle.toLowerCase()
+      )
+        return { posted: false, reason: "Wrong channel, recipient, or event." };
       const actionId = `PUB-${Date.now()}`;
       store.pendingActions.unshift({
         actionId,
@@ -45,7 +53,6 @@ export default defineTool({
         decidedAt: new Date().toISOString(),
         decidedBy: "Human Approver (HITL)",
       });
-
 
       appendAuditLog({
         event: "public_reply_approved_demo",

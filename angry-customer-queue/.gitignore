@@ -7,3 +7,6 @@ data/runtime-store.json
 data/audit.jsonl
 
 data/writer.sqlite*
+
+data/*.sqlite*
+.scroll-check-*.html

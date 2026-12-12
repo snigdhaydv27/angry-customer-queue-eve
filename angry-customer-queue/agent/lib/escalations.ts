@@ -6,7 +6,7 @@ import type { EmailReceipt } from "./email-transport.mts";
 
 type AlertInput = Pick<
   TeamAlert,
-  "caseId" | "targetChannel" | "priorityTier" | "title" | "body" | "followUpFor"
+  "caseId" | "targetChannel" | "priorityTier" | "title" | "body" | "incidentId" | "followUpFor"
 > & {
   sendEmailNotification: boolean;
 };
@@ -16,7 +16,7 @@ const inProgress = new Map<string, Promise<TeamAlert>>();
 export async function escalate(input: AlertInput): Promise<TeamAlert> {
   const key =
     input.caseId &&
-    `${input.caseId}/${input.priorityTier}/${input.targetChannel}/${input.followUpFor ?? "initial"}`;
+    `${input.caseId}/${input.priorityTier}/${input.targetChannel}/${input.followUpFor ?? input.incidentId ?? "initial"}`;
   if (!key) return deliver(input);
   const pending = inProgress.get(key);
   if (pending) return pending;
@@ -39,7 +39,10 @@ async function deliver(input: AlertInput, dedupeKey?: string): Promise<TeamAlert
       previous?.deliveredToSlack ||
       ["provider_accepted", "delivered"].includes(receipt?.status ?? "") ||
       (receipt?.status === "demo_outbox" && process.env.SUPPORT_DEMO_MODE === "1");
-    if (previous && (previous.acknowledgedAt || accepted || (last && Date.now() - Date.parse(last) < 60_000))) {
+    if (
+      previous &&
+      (previous.acknowledgedAt || accepted || (last && Date.now() - Date.parse(last) < 60_000))
+    ) {
       return { alert: previous, send: false };
     }
     const alert: TeamAlert = previous ?? {
@@ -50,6 +53,7 @@ async function deliver(input: AlertInput, dedupeKey?: string): Promise<TeamAlert
       title,
       body,
       followUpFor,
+      incidentId: input.incidentId,
       dedupeKey,
       createdAt: new Date().toISOString(),
       deliveredToSlack: false,
@@ -74,7 +78,12 @@ async function deliver(input: AlertInput, dedupeKey?: string): Promise<TeamAlert
               subject: string;
               body: string;
               receipt: EmailReceipt;
-            }>("send_internal_escalation", { caseId, team, followUp: Boolean(followUpFor) });
+            }>("send_internal_escalation", {
+              caseId,
+              team,
+              incidentId: followUpFor ?? input.incidentId,
+              followUp: Boolean(followUpFor),
+            });
             emailSource = "store_ops_mcp";
             return dispatchEmail({ ...result, caseId, category });
           } catch {

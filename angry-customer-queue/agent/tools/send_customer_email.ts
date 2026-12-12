@@ -1,3 +1,4 @@
+import { currentAction } from "../lib/intake";
 import { defineTool } from "eve/tools";
 import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
@@ -15,14 +16,15 @@ export default defineTool({
     subject: z.string(),
     body: z.string(),
   }),
-  async execute({ caseId, caseVersion, toEmail, subject, body }) {
+  async execute({ caseId, caseVersion, toEmail, subject, body }, ctx) {
     const store = loadStore();
     const c = store.cases.find((item) => item.caseId === caseId);
 
     if (c?.legalHold) {
       return {
         sent: false,
-        reason: "HARD BLOCK: Case is under LEGAL_HOLD. Agent is prohibited from emailing a law firm or legal notice sender.",
+        reason:
+          "HARD BLOCK: Case is under LEGAL_HOLD. Agent is prohibited from emailing a law firm or legal notice sender.",
       };
     }
     if (!c || c.version !== caseVersion) {
@@ -35,11 +37,13 @@ export default defineTool({
     if (!c.customerEmail || c.customerEmail.toLowerCase() !== toEmail.trim().toLowerCase()) {
       return { sent: false, reason: "Recipient must match the customer on this case." };
     }
+    if (!currentAction(c, ctx)) return { sent: false, reason: "Superseded event or closed case." };
     const sentRecord = await dispatchEmail({
       to: toEmail,
       subject,
       body,
       category: "customer_reply",
+      idempotencyKey: "reply/" + caseId + "/" + caseVersion + "/" + c.messages.at(-1)?.id,
       caseVersion,
       messageId: c.messages.at(-1)?.id,
       caseId,

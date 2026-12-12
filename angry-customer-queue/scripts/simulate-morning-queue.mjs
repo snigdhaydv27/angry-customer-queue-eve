@@ -1,3 +1,5 @@
+import {existsSync} from "node:fs";
+if(existsSync(".env.local"))process.loadEnvFile(".env.local");
 const BASE_URL = process.env.EVE_BASE_URL || "http://localhost:2000";
 
 const MORNING_QUEUE = [
@@ -26,7 +28,6 @@ const MORNING_QUEUE = [
     channel: "email",
     senderName: "Mohit Jain",
     senderEmail: "mohit.jain@example.com",
-    orderId: "87904",
     text: "Kindly refund ₹2,499 for the order cancelled on 3rd. It's been 10 days.",
   },
   {
@@ -54,7 +55,6 @@ const MORNING_QUEUE = [
     channel: "email",
     senderName: "Arun Prakash",
     senderEmail: "arun.prakash@example.com",
-    orderId: "88213",
     text: "Forget it. Cancel the order and refund me.",
   },
 ];
@@ -65,11 +65,18 @@ async function main() {
     const item = MORNING_QUEUE[i];
     const res = await fetch(`${BASE_URL}/eve/v1/inbound/${item.channel}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "", "idempotency-key": crypto.randomUUID() },
+      headers: {
+        "Content-Type": "application/json",
+        "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+        "idempotency-key": crypto.randomUUID(),
+      },
       body: JSON.stringify(item),
     });
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    console.log(`[${i + 1}/8] ${item.channel.toUpperCase()} (${item.senderName}) -> HTTP ${res.status} | session=${data.sessionId}`);
+    console.log(
+      `[${i + 1}/8] ${item.channel.toUpperCase()} (${item.senderName}) -> HTTP ${res.status} | session=${data.sessionId}`,
+    );
     await new Promise((r) => setTimeout(r, 1200));
   }
   console.log(`\n✅ Done! Open Nandini's Control Room: ${BASE_URL}/eve/v1/inbound/dashboard`);

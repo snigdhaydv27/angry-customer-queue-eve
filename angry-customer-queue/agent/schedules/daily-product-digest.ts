@@ -16,7 +16,15 @@ export default defineSchedule({
     const byChannel: Record<string, number> = {};
     const byProduct: Record<string, number> = {};
 
-    for (const c of store.cases) {
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+    const today = day.format(new Date());
+    const daily = store.cases
+      .map((c) => ({
+        ...c,
+        messages: c.messages.filter((m) => day.format(new Date(m.occurredAt ?? m.receivedAt)) === today),
+      }))
+      .filter((c) => c.messages.length);
+    for (const c of daily) {
       byTier[c.priorityTier] = (byTier[c.priorityTier] ?? 0) + 1;
       if (c.productCategory) {
         byProduct[c.productCategory] = (byProduct[c.productCategory] ?? 0) + 1;
@@ -26,10 +34,10 @@ export default defineSchedule({
       }
     }
 
-    const spikes = detectProductSpikes(store.cases, 24, 2);
+    const spikes = detectProductSpikes(store.cases, 24, 3);
     const lines = [
       `Daily Product & Support Digest — ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`,
-      `Total Unified Cases: ${store.cases.length}`,
+      `Total Unified Cases: ${daily.length}`,
       "",
       "Priority Breakdown:",
       ...Object.entries(byTier).map(([k, v]) => `- ${k}: ${v}`),
@@ -42,14 +50,16 @@ export default defineSchedule({
         ? Object.entries(byProduct).map(([k, v]) => `- ${k}: ${v} cases`)
         : ["- No categorized product complaints yet."]),
       "",
-      "Emerging Defect Themes (2+ reports in 24h):",
+      "Emerging Defect Themes (3+ reports in 24h):",
       ...(spikes.length
-        ? spikes.map((s) => `- ${s.productCategory} (${s.defectSymptom}): ${s.count} cases [${s.caseIds.join(", ")}]`)
+        ? spikes.map(
+            (s) => `- ${s.productCategory} (${s.defectSymptom}): ${s.count} cases [${s.caseIds.join(", ")}]`,
+          )
         : ["- No multi-case defect spikes detected today."]),
     ];
 
     const body = lines.join("\n");
-    const title = `EOD Product & Queue Digest (${store.cases.length} Unified Cases)`;
+    const title = `EOD Product & Queue Digest (${daily.length} Unified Cases)`;
 
     const slackSent = await dispatchSlackWebhook(title, body, "#product-digest");
     const email = await dispatchEmail({

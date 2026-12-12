@@ -1,3 +1,4 @@
+import { refundRequested } from "../lib/signals";
 import { eventKeyFromTurn, findEvent } from "../lib/intake";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
@@ -20,33 +21,49 @@ export default defineTool({
     const key = eventKeyFromTurn(ctx);
     const inbound = findEvent(loadStore(), key);
     if (key) customerEmail = inbound?.m.audience === "private" ? inbound.m.senderEmail : undefined;
+    if (inbound) {
+      orderId = inbound.m.orderIdHint ?? orderId ?? inbound.c.orderId;
+      customerClaimAboutRefund ||= refundRequested(inbound.m.text);
+    }
     const cleanId = orderId?.replace(/^#/, "").trim();
     const email = customerEmail?.trim().toLowerCase();
     let order: OrderRecord | undefined;
     let source = "store_ops_mcp";
     function evidence(status: TriageTrace["recordVerification"], summary: string) {
-      if (key) updateStore(store => {
-        const event = findEvent(store,key);
-        if (event) event.m.verification = {status, summary, orderId:order?.orderId};
-      });
-      return {verificationStatus:status, summary, source, order:order ?? null};
+      if (key)
+        updateStore((store) => {
+          const event = findEvent(store, key);
+          if (event) event.m.verification = { status, summary, orderId: order?.orderId };
+        });
+      return { verificationStatus: status, summary, source, order: order ?? null };
     }
     if (!email) {
       source = "missing_customer_identity";
     } else {
       try {
-        const result = await callStoreOps<OrderRecord | {found:false}>("mcp_get_order_and_refund",{orderId:cleanId,email});
-        if ("orderId" in result && result.customerEmail.toLowerCase() === email && (!cleanId || result.orderId === cleanId)) order = result;
+        const result = await callStoreOps<OrderRecord | { found: false }>("mcp_get_order_and_refund", {
+          orderId: cleanId,
+          email,
+        });
+        if (
+          "orderId" in result &&
+          result.customerEmail.toLowerCase() === email &&
+          (!cleanId || result.orderId === cleanId)
+        )
+          order = result;
       } catch {
-        return evidence("UNAVAILABLE","ERP unavailable. A human must verify the record.");
+        return evidence("UNAVAILABLE", "ERP unavailable. A human must verify the record.");
       }
       appendAuditLog({ event: "erp_lookup", source, outcome: order ? "found" : "not_found" });
     }
 
-    if (!order) return evidence("NOT_FOUND","No unique order matches the customer identifiers.");
+    if (!order) return evidence("NOT_FOUND", "No unique order matches the customer identifiers.");
     if (customerClaimAboutRefund && order.refund?.status === "processed") {
-      return evidence("CONFLICT_DETECTED",`ERP records a processed refund of ₹${order.refund.amountInr} on ${order.refund.processedDate}. Bank confirmation is required.`);
+      return evidence(
+        "CONFLICT_DETECTED",
+        `ERP records a processed refund of ₹${order.refund.amountInr} on ${order.refund.processedDate} (${order.refund.utr ?? "missing reference"}). Bank confirmation is required.`,
+      );
     }
-    return evidence("VERIFIED_MATCH",`Order #${order.orderId} (${order.productName}) is ${order.status}.`);
+    return evidence("VERIFIED_MATCH", `Order #${order.orderId} (${order.productName}) is ${order.status}.`);
   },
 });

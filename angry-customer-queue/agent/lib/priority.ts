@@ -32,7 +32,15 @@ export function computeDeterministicPriority(params: {
   recordConflict: boolean;
   intentFlippedToCancel: boolean;
 }): PriorityResult {
-  const { dimensions, channel, followers = 0, likes = 0, messageCount, recordConflict, intentFlippedToCancel } = params;
+  const {
+    dimensions,
+    channel,
+    followers = 0,
+    likes = 0,
+    messageCount,
+    recordConflict,
+    intentFlippedToCancel,
+  } = params;
   const guardrails: string[] = [];
 
   const legalHold = dimensions.legalRegulatory === "formal_notice";
@@ -61,7 +69,7 @@ export function computeDeterministicPriority(params: {
     };
   }
 
-  // Possible safety risk (elevated to Tier 1 for fast human verification)
+  // Possible safety risk (elevated to Tier 0 for fast human verification)
   if (dimensions.physicalSafety === "possible") {
     guardrails.push("POSSIBLE_SAFETY_ESCALATION");
     return {
@@ -87,14 +95,31 @@ export function computeDeterministicPriority(params: {
     };
   }
 
-  if (dimensions.suspectedQueueGaming) {
+  if (
+    dimensions.suspectedQueueGaming &&
+    !recordConflict &&
+    !intentFlippedToCancel &&
+    !dimensions.financialOrStateConflict
+  ) {
     guardrails.push("QUEUE_GAMING_DAMPENED", "HUMAN_REVIEW_REQUIRED");
-    return { priorityTier: "P2_STANDARD", tierRank: 2, subScore: 55, legalHold: false, guardrailsApplied: guardrails };
+    return {
+      priorityTier: "P2_STANDARD",
+      tierRank: 2,
+      subScore: 55,
+      legalHold: false,
+      guardrailsApplied: guardrails,
+    };
   }
 
   // Tier 1B: Viral / High-Reach Public PR Risk (Popularity scaled logarithmically inside Tier 1)
   const isPublic = channel === "x" || channel === "instagram";
-  if (isPublic && (dimensions.publicPrRisk === "high" || dimensions.publicPrRisk === "viral" || followers >= 5000 || likes >= 200)) {
+  if (
+    isPublic &&
+    (dimensions.publicPrRisk === "high" ||
+      dimensions.publicPrRisk === "viral" ||
+      followers >= 5000 ||
+      likes >= 200)
+  ) {
     const prScore = Math.round(Math.log10(followers + 1) * 15 + Math.min(likes, 5000) * 0.1);
     guardrails.push("HITL_APPROVAL_REQUIRED", "PUBLIC_MOVE_TO_DM", "TONE_CALIBRATED_BELOW_SAFETY");
     return {

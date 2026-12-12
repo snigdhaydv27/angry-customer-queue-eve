@@ -1,10 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 
 export type ChannelType = "email" | "webchat" | "instagram" | "x";
-export type PriorityTier = "P0_SAFETY" | "P0_LEGAL" | "P1_FRAUD" | "P1_PR_VIRAL" | "P2_CONFLICT" | "P2_STANDARD" | "P3_SIMPLE_FIX";
+export type PriorityTier =
+  "P0_SAFETY" | "P0_LEGAL" | "P1_FRAUD" | "P1_PR_VIRAL" | "P2_CONFLICT" | "P2_STANDARD" | "P3_SIMPLE_FIX";
 
 export interface OrderRecord {
   orderId: string;
@@ -46,6 +46,11 @@ export interface CaseMessage {
   fingerprint?: string;
   verification?: { status: TriageTrace["recordVerification"]; summary: string; orderId?: string };
 
+  occurredAt?: string;
+  threadId?: string;
+  incident?: { safety?: boolean; legal?: boolean; fraud?: boolean };
+  handoffAt?: string;
+  defect?: { product: string; symptom: string };
   classified?: boolean;
   sessionId?: string;
   customerReply?: string;
@@ -107,7 +112,10 @@ export interface SupportCase {
   tierRank: number; // 0 = highest
   subScore: number; // higher = more urgent within tier
   legalHold: boolean;
-  status: "open" | "awaiting_hitl" | "escalated_urgent" | "auto_resolved" | "closed";
+  owner?: string;
+  resolution?: string;
+  history?: { at: string; actor: string; note: string }[];
+  status: "in_progress" | "open" | "awaiting_hitl" | "escalated_urgent" | "auto_resolved" | "closed";
   createdAt: string;
   updatedAt: string;
   messages: CaseMessage[];
@@ -125,6 +133,7 @@ export interface TeamAlert {
   deliveredToSlack: boolean;
   deliveredToEmail: boolean;
   emailId?: string | null;
+  incidentId?: string;
   dedupeKey?: string;
   acknowledgedAt?: string;
   acknowledgedBy?: string;
@@ -173,7 +182,6 @@ export interface StoreState {
 const DATA_DIR = path.resolve(process.env.SUPPORT_DATA_DIR || "data");
 const STORE_PATH = path.join(DATA_DIR, "runtime-store.json");
 const AUDIT_PATH = path.join(DATA_DIR, "audit.jsonl");
-const retryDelay = new Int32Array(new SharedArrayBuffer(4));
 
 export function createInitialSeedState(): StoreState {
   const now = Date.now();
@@ -334,70 +342,115 @@ export function createInitialSeedState(): StoreState {
   };
 }
 
-// The JSON snapshot remains readable by MCP. SQLite serializes all writers
-// across processes and releases the lock automatically if a worker exits.
-function withWriterLock<T>(operation: () => T): T {
+// One record per row. A transaction reads only collections it uses and writes
+// only changed records. Preserve legacy snapshots as a one-time migration source.
+const keys = {
+  cases: "caseId",
+  orders: "orderId",
+  pendingActions: "actionId",
+  alerts: "alertId",
+  outbox: "emailId",
+  approvalRequests: "interactionId",
+} as const;
+type Collection = keyof typeof keys;
+function transaction<T>(write: boolean, fn: (db: DatabaseSync) => T): T {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const db = new DatabaseSync(path.join(DATA_DIR, "writer.sqlite"));
+  const db = new DatabaseSync(path.join(DATA_DIR, "support.sqlite"));
   try {
-    db.exec("PRAGMA busy_timeout=10000; BEGIN IMMEDIATE");
-    return operation();
+    db.exec("PRAGMA busy_timeout=10000");
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='records'").get()) {
+      db.exec("BEGIN IMMEDIATE");
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='records'").get()) {
+        db.exec("CREATE TABLE records (collection TEXT, id TEXT, body TEXT, PRIMARY KEY(collection,id))");
+        insertState(
+          db,
+          fs.existsSync(STORE_PATH)
+            ? JSON.parse(fs.readFileSync(STORE_PATH, "utf8"))
+            : createInitialSeedState(),
+        );
+      }
+      db.exec("COMMIT");
+    }
+    db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
+    const result = fn(db);
+    db.exec("COMMIT");
+    return result;
   } finally {
     db.close();
   }
 }
-
+function insertState(db: DatabaseSync, state: StoreState) {
+  const insert = db.prepare("INSERT INTO records VALUES(?,?,?)");
+  for (const k of Object.keys(keys) as Collection[]) {
+    for (const item of [...(state[k] ?? [])].reverse())
+      insert.run(k, identity(k, item), JSON.stringify(item));
+  }
+}
+function identity(k: Collection, item: object) {
+  const id = Reflect.get(item, keys[k]);
+  if (typeof id !== "string") throw new Error("Missing ID in " + k);
+  return id;
+}
+function snapshot(db: DatabaseSync) {
+  const original = new Map<Collection, Map<string, string>>();
+  const state = {} as StoreState;
+  for (const k of Object.keys(keys) as Collection[]) {
+    let list: object[] | undefined;
+    const read = () => {
+      if (!list) {
+        const rows = db.prepare("SELECT id,body FROM records WHERE collection=? ORDER BY rowid DESC").all(k);
+        original.set(k, new Map(rows.map((r) => [String(r.id), String(r.body)])));
+        list = rows.map((r) => JSON.parse(String(r.body)));
+      }
+      return list;
+    };
+    Object.defineProperty(state, k, {
+      enumerable: true,
+      get: read,
+      set(value) {
+        read();
+        list = value;
+      },
+    });
+  }
+  return { state, original };
+}
 export function updateStore<T>(operation: (state: StoreState) => T): T {
-  return withWriterLock(() => {
-    const state = readSnapshot();
+  return transaction(true, (db) => {
+    const { state, original } = snapshot(db);
     const result = operation(state);
-    writeSnapshot(state);
+    const save = db.prepare(
+      "INSERT INTO records VALUES(?,?,?) ON CONFLICT(collection,id) DO UPDATE SET body=excluded.body",
+    );
+    for (const [k, before] of original) {
+      const seen = new Set<string>();
+      for (const item of [...(state[k] ?? [])].reverse()) {
+        const id = identity(k, item);
+        if (seen.has(id)) throw new Error("Duplicate record in " + k);
+        seen.add(id);
+        const body = JSON.stringify(item);
+        if (before.get(id) !== body) save.run(k, id, body);
+        before.delete(id);
+      }
+      for (const id of before.keys())
+        db.prepare("DELETE FROM records WHERE collection=? AND id=?").run(k, id);
+    }
     return result;
   });
 }
-
 export function loadStore(): StoreState {
-  if (fs.existsSync(STORE_PATH)) return readSnapshot();
-  return updateStore(state => state);
+  return transaction(false, (db) => ({ ...snapshot(db).state }));
 }
-
-function readSnapshot(): StoreState {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(STORE_PATH)) {
-    return createInitialSeedState();
-  }
-  return JSON.parse(retryFileAccess(() => fs.readFileSync(STORE_PATH, "utf-8"))) as StoreState;
-}
-
-function retryFileAccess<T>(operation: () => T): T {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return operation();
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (attempt >= 7 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
-      // A Windows reader or sync client can briefly prevent an atomic replacement.
-      Atomics.wait(retryDelay, 0, 0, 15 * (attempt + 1));
-    }
-  }
-}
-
-function writeSnapshot(state: StoreState): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmpPath = `${STORE_PATH}.${randomUUID()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf-8");
-  try {
-    retryFileAccess(() => fs.renameSync(tmpPath, STORE_PATH));
-  } catch (error) {
-    try { fs.unlinkSync(tmpPath); } catch { /* Preserve the original failure. */ }
-    throw error;
-  }
-}
-
 export function resetStore(): StoreState {
-  const fresh = createInitialSeedState();
-  withWriterLock(() => writeSnapshot(fresh));
-  return fresh;
+  return transaction(true, (db) => {
+    const fresh = createInitialSeedState();
+    db.exec("DELETE FROM records");
+    insertState(db, fresh);
+    return fresh;
+  });
+}
+export function isActive(c: SupportCase) {
+  return c.status !== "closed" && c.status !== "auto_resolved";
 }
 
 export function appendAuditLog(entry: Record<string, unknown>): void {
@@ -412,11 +465,13 @@ export function appendAuditLog(entry: Record<string, unknown>): void {
 
 export function sortCasesByPriority(cases: SupportCase[]): SupportCase[] {
   return [...cases].sort((a, b) => {
+    if (isActive(a) !== isActive(b)) return isActive(a) ? -1 : 1;
     if (a.tierRank !== b.tierRank) return a.tierRank - b.tierRank;
     if ((a.priorityTier === "P1_FRAUD") !== (b.priorityTier === "P1_FRAUD")) {
       return a.priorityTier === "P1_FRAUD" ? -1 : 1;
     }
     if (a.subScore !== b.subScore) return b.subScore - a.subScore;
+    if (Boolean(a.owner) !== Boolean(b.owner)) return a.owner ? 1 : -1;
     return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
   });
 }
@@ -426,18 +481,19 @@ export function detectProductSpikes(cases: SupportCase[], windowHours = 24, thre
   const counts = new Map<string, { productCategory: string; defectSymptom: string; caseIds: string[] }>();
 
   for (const c of cases) {
-    if (new Date(c.updatedAt).getTime() < cutoff) continue;
-    if (!c.productCategory || !c.defectSymptom) continue;
-    const key = `${c.productCategory}::${c.defectSymptom}`;
-    const existing = counts.get(key) ?? {
-      productCategory: c.productCategory,
-      defectSymptom: c.defectSymptom,
-      caseIds: [],
-    };
-    existing.caseIds.push(c.caseId);
-    counts.set(key, existing);
+    for (const m of c.messages) {
+      if (!m.defect || Date.parse(m.occurredAt ?? m.receivedAt) < cutoff) continue;
+      const { product, symptom } = m.defect;
+      const key = JSON.stringify([product, symptom]);
+      const entry = counts.get(key) ?? {
+        productCategory: product,
+        defectSymptom: symptom,
+        caseIds: [] as string[],
+      };
+      if (!entry.caseIds.includes(c.caseId)) entry.caseIds.push(c.caseId);
+      counts.set(key, entry);
+    }
   }
-
   return Array.from(counts.values())
     .filter((entry) => entry.caseIds.length >= threshold)
     .map((entry) => ({

@@ -1,3 +1,4 @@
+import { currentAction } from "../lib/intake";
 import { defineTool } from "eve/tools";
 import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
@@ -15,7 +16,7 @@ export default defineTool({
     amountInr: z.number().nonnegative(),
     justification: z.string(),
   }),
-  async execute({ caseId, caseVersion, orderId, actionType, amountInr, justification }) {
+  async execute({ caseId, caseVersion, orderId, actionType, amountInr, justification }, ctx) {
     return updateStore((store) => {
       const cleanId = orderId.replace(/^#/, "").trim();
       const c = store.cases.find((item) => item.caseId === caseId);
@@ -40,13 +41,30 @@ export default defineTool({
         };
       }
 
-      if (actionType === "initiate_bank_trace_for_processed_refund" &&
-          (order.refund?.status !== "processed" || amountInr !== order.refund.amountInr)) {
+      if (
+        actionType === "initiate_bank_trace_for_processed_refund" &&
+        (order.refund?.status !== "processed" || amountInr !== order.refund.amountInr)
+      ) {
         return { executed: false, reason: "Bank trace requires a matching processed refund." };
       }
-      if (amountInr <= 0 || amountInr > order.amountInr || !Number.isSafeInteger(Math.round(amountInr * 100)) ||
-          Math.round(amountInr * 100) / 100 !== amountInr) {
+      if (
+        amountInr <= 0 ||
+        amountInr > order.amountInr ||
+        !Number.isSafeInteger(Math.round(amountInr * 100)) ||
+        Math.round(amountInr * 100) / 100 !== amountInr
+      ) {
         return { executed: false, reason: "Amount exceeds the paid amount or is invalid." };
+      }
+      const last = c.messages.at(-1);
+      if (
+        !currentAction(c, ctx) ||
+        order.customerEmail.toLowerCase() !== c.customerEmail ||
+        last?.verification?.orderId !== cleanId ||
+        !/refund|cancel|bank_trace/.test(c.activeIntent) ||
+        (actionType === "cancel_and_refund" &&
+          (!/cancel/.test(c.activeIntent) || order.status === "delivered"))
+      ) {
+        return { executed: false, reason: "Current verified order and customer intent required." };
       }
       if (actionType !== "initiate_bank_trace_for_processed_refund" && order.refund?.status === "initiated") {
         return { executed: false, reason: "A refund is already pending for this order." };
@@ -85,7 +103,6 @@ export default defineTool({
         decidedAt: new Date().toISOString(),
         decidedBy: "Human Approver (HITL)",
       });
-
 
       appendAuditLog({
         event: "financial_action_approved",

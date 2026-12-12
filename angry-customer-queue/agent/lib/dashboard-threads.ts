@@ -102,6 +102,7 @@ function startThread(payload) {
 
 function finishThread(view, data) {
   const states = {
+    assessed:["Assessed","See the case for pending actions."],
     completed:["Completed","Triage completed. Eve returned no reply text."],
     "awaiting-input":["Awaiting input","Eve is waiting for input or approval."],
     cancelled:["Cancelled","Triage was cancelled."],

@@ -8,22 +8,27 @@ export default defineTool({
   inputSchema: z.object({
     slaThresholdMinutes: z.number().optional().default(30),
   }),
-  async execute({ slaThresholdMinutes }) {
+  async execute({ slaThresholdMinutes }, ctx) {
+    if (
+      ctx.messages.some(
+        (m) => m.role === "user" && JSON.stringify(m.content).includes("[INBOUND COMPLAINT EVENT]"),
+      )
+    )
+      return { blocked: true };
     const store = loadStore();
-    const sorted = sortCasesByPriority(store.cases);
+    const sorted = sortCasesByPriority(
+      store.cases.filter((c) => c.status !== "closed" && c.status !== "auto_resolved"),
+    );
     const now = Date.now();
 
     const queue = sorted.map((c) => {
-      const waitMinutes = Math.max(
-        0,
-        Math.round((now - new Date(c.createdAt).getTime()) / 60_000)
-      );
+      const waitMinutes = Math.max(0, Math.round((now - new Date(c.createdAt).getTime()) / 60_000));
       const slaBreached =
         c.status !== "closed" &&
         c.status !== "auto_resolved" &&
         ((c.tierRank === 0 && waitMinutes >= 5) ||
           (c.tierRank === 1 && waitMinutes >= slaThresholdMinutes) ||
-          (c.tierRank === 2 && waitMinutes >= 120));
+          (c.tierRank >= 2 && waitMinutes >= 120));
 
       return {
         caseId: c.caseId,
@@ -45,7 +50,8 @@ export default defineTool({
 
     return {
       totalCases: queue.length,
-      urgentOpenCount: queue.filter((q) => q.priorityTier.startsWith("P0") || q.priorityTier.startsWith("P1")).length,
+      urgentOpenCount: queue.filter((q) => q.priorityTier.startsWith("P0") || q.priorityTier.startsWith("P1"))
+        .length,
       slaBreaches: queue.filter((q) => q.slaBreached),
       emergingProductSpikes: detectProductSpikes(store.cases, 24, 3),
       queue,

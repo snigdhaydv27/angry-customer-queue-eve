@@ -13,6 +13,8 @@
     "info": "eve info",
     "eval": "eve eval",
     "eval:strict": "eve eval --strict",
+    "test": "npm run typecheck && npm run judge:verify",
+    "test:gemini": "node scripts/judge-verify.mjs --gemini",
     "judge:verify": "node scripts/judge-verify.mjs",
     "demo:morning-queue": "node scripts/simulate-morning-queue.mjs",
     "typecheck": "tsc --noEmit"

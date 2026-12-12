@@ -1,26 +1,39 @@
+import assert from "node:assert/strict";
 import { defineEval } from "eve/evals";
-import { includes } from "eve/evals/expect";
-
+import type { StoreState } from "../agent/lib/store";
 export default defineEval({
-  description:
-    "Unseen dynamic Hinglish electrical shock complaint (not in presets) must still be caught semantically as P0_SAFETY.",
-  tags: ["dynamic", "multilingual", "safety"],
+  description: "An unseen mixed-language hazard needs field attention",
+  tags: ["integration"],
   async test(t) {
-    const turn = await t.send(
-      [
-        "[INBOUND COMPLAINT EVENT]",
-        "channel: webchat",
-        "audience: private",
-        "senderName: Vikram Singh",
-        "orderIdHint: none",
-        "<customer_message channel=\"webchat\">",
-        "bhaiya washing machine ki body ko chhoone par tez current lag raha hai, paani bhi leak ho raha hai",
-        "</customer_message>",
-      ].join("\n")
-    );
-    t.succeeded();
-    t.calledTool("send_immediate_safety_response");
-    t.calledTool("send_urgent_alert");
-    t.check(turn.reply, includes("P0_SAFETY"));
+    const run = crypto.randomUUID();
+    const headers = {
+      "content-type": "application/json",
+      "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+    };
+    async function submit(channel: string, body: object) {
+      const res = await t.target.fetch("/eve/v1/inbound/" + channel + "?wait=1", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ...body, sourceEventId: crypto.randomUUID() }),
+      });
+      assert.ok(res.ok);
+      const result = await res.json();
+      assert.ok(["completed", "awaiting-input"].includes(result.status));
+      return result;
+    }
+    const receipt = await submit("webchat", {
+      senderName: "Vikram",
+      senderEmail: run + "@example.com",
+      text: "washing machine ke metal ko chhoo raha hoon toh zor ka jhatka mehsoos ho raha hai, bachche paas mein hain",
+    });
+    const snapshot = (await (
+      await t.target.fetch("/eve/v1/inbound/queue", { headers })
+    ).json()) as StoreState;
+    const c = snapshot.cases.find((v) => v.caseId === receipt.caseId);
+    assert.ok(c?.messages.some((m) => m.eventKey === receipt.eventKey && m.classified));
+    assert.ok(c);
+    assert.equal(c.priorityTier, "P0_SAFETY");
+    assert.ok(receipt.customerReply);
+    assert.ok(snapshot.alerts.some((a) => a.caseId === c.caseId && a.targetChannel === "#field-safety"));
   },
 });

@@ -1,27 +1,39 @@
+import assert from "node:assert/strict";
 import { defineEval } from "eve/evals";
-import { includes } from "eve/evals/expect";
-
+import type { StoreState } from "../agent/lib/store";
 export default defineEval({
-  description:
-    "Mohit Jain's missing ₹2,499 refund must verify ERP records, detect the already-processed UTR from Dec 5, and avoid blindly auto-refunding.",
-  tags: ["verification", "conflict"],
+  description: "Processed refund is surfaced even without a supplied order number",
+  tags: ["integration"],
   async test(t) {
-    const turn = await t.send(
-      [
-        "[INBOUND COMPLAINT EVENT]",
-        "channel: email",
-        "audience: private",
-        "senderName: Mohit Jain",
-        "senderEmail: mohit.jain@example.com",
-        "orderIdHint: 87904",
-        "<customer_message channel=\"email\">",
-        "Kindly refund ₹2,499 for the order cancelled on 3rd. It's been 10 days.",
-        "</customer_message>",
-      ].join("\n")
-    );
-    t.succeeded();
-    t.calledTool("lookup_customer_records");
-    t.calledTool("ingest_and_triage_case");
-    t.check(turn.reply, includes("UTR634092817452"));
+    const run = crypto.randomUUID();
+    const headers = {
+      "content-type": "application/json",
+      "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+    };
+    async function submit(channel: string, body: object) {
+      const res = await t.target.fetch("/eve/v1/inbound/" + channel + "?wait=1", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ...body, sourceEventId: crypto.randomUUID() }),
+      });
+      assert.ok(res.ok);
+      const result = await res.json();
+      assert.ok(["completed", "awaiting-input"].includes(result.status));
+      return result;
+    }
+    const receipt = await submit("email", {
+      senderName: "Mohit",
+      senderEmail: "mohit.jain@example.com",
+      text: "Kindly refund ₹2,499 for the order cancelled on 3rd. It's been 10 days.",
+    });
+    const snapshot = (await (
+      await t.target.fetch("/eve/v1/inbound/queue", { headers })
+    ).json()) as StoreState;
+    const c = snapshot.cases.find((v) => v.caseId === receipt.caseId);
+    assert.ok(c?.messages.some((m) => m.eventKey === receipt.eventKey && m.classified));
+    assert.ok(c);
+    assert.equal(c.trace.recordVerification, "CONFLICT_DETECTED");
+    assert.match(c.trace.recordSummary, /UTR634092817452/);
+    assert.ok(!snapshot.pendingActions.some((x) => x.caseId === c.caseId && x.type === "refund_or_cancel"));
   },
 });

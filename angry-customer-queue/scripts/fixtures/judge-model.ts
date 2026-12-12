@@ -4,7 +4,8 @@ import { calculate } from "./judge-scenarios";
 function fixtureResponse({ prompt }: { prompt: readonly { role: string; content: unknown }[] }) {
   const userIndex = prompt.map((message) => message.role).lastIndexOf("user");
   const user = prompt[userIndex];
-  const text = user && Array.isArray(user.content) ? user.content.map((item) => item.text ?? "").join("\n") : "";
+  const text =
+    user && Array.isArray(user.content) ? user.content.map((item) => item.text ?? "").join("\n") : "";
   return calculate(text, JSON.stringify(prompt.slice(userIndex + 1)));
 }
 
@@ -13,7 +14,9 @@ export const judgeModel = {
   provider: "support-fixture",
   modelId: "scripted-judge",
   supportedUrls: {},
-  async doGenerate() { throw new Error("Judge fixtures use streaming."); },
+  async doGenerate() {
+    throw new Error("Judge fixtures use streaming.");
+  },
   async doStream(options) {
     const next = fixtureResponse(options);
     const id = randomUUID();
@@ -21,7 +24,12 @@ export const judgeModel = {
       start(controller) {
         controller.enqueue({ type: "stream-start", warnings: [] });
         if ("tool" in next) {
-          controller.enqueue({ type: "tool-call", toolCallId: id, toolName: next.tool, input: JSON.stringify(next.input) });
+          controller.enqueue({
+            type: "tool-call",
+            toolCallId: id,
+            toolName: next.tool,
+            input: JSON.stringify(next.input),
+          });
         } else {
           controller.enqueue({ type: "text-start", id });
           controller.enqueue({ type: "text-delta", id, delta: next.text });

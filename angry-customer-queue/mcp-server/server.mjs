@@ -1,39 +1,41 @@
 import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
+import {
+  loadStore as readStore,
+  isActive,
+  sortCasesByPriority,
+  detectProductSpikes,
+} from "../agent/lib/store.ts";
 import { sendEmail } from "../agent/lib/email-transport.mts";
 import { lookupInstagramReach } from "./instagram.mjs";
 
 const PORT = Number(process.env.MCP_PORT || 3100);
-const STORE_PATH = path.resolve(process.env.SUPPORT_DATA_DIR || "data", "runtime-store.json");
 const teamNames = new Set(["field-safety", "legal-urgent", "fraud-ops", "nandini-triage", "product-digest"]);
-
-function readStore() {
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      return JSON.parse(fs.readFileSync(STORE_PATH, "utf-8"));
-    }
-  } catch { throw new Error("Store snapshot unavailable"); }
-  return { orders: [], cases: [], alerts: [], outbox: [] };
-}
 
 const TOOLS = [
   {
     name: "lookup_instagram_reach",
-    description: "Read the follower count of an eligible Instagram professional account, with its evidence source.",
+    description:
+      "Read the follower count of an eligible Instagram professional account, with its evidence source.",
     inputSchema: { type: "object", required: ["handle"], properties: { handle: { type: "string" } } },
   },
   {
     name: "send_internal_escalation",
     description: "Send a case alert to a configured internal team inbox.",
     inputSchema: {
-      type: "object", required: ["caseId", "team"],
-      properties: { caseId: { type: "string" }, team: { type: "string", enum: [...teamNames] }, followUp: { type: "boolean" } },
+      type: "object",
+      required: ["caseId", "team"],
+      properties: {
+        caseId: { type: "string" },
+        team: { type: "string", enum: [...teamNames] },
+        incidentId: { type: "string" },
+        followUp: { type: "boolean" },
+      },
     },
   },
   {
     name: "mcp_get_order_and_refund",
-    description: "Fetch authoritative ERP order, technician assignment, and refund UTR status by orderId or email.",
+    description:
+      "Fetch authoritative ERP order, technician assignment, and refund UTR status by orderId or email.",
     inputSchema: {
       type: "object",
       properties: {
@@ -59,14 +61,22 @@ async function executeTool(name, args = {}) {
   if (name === "lookup_instagram_reach") return lookupInstagramReach(args.handle);
   if (name === "send_internal_escalation") {
     const supportCase = store.cases.find((item) => item.caseId === args.caseId);
-    if (!supportCase || !teamNames.has(args.team)) return { error: "A known case and internal team are required." };
+    if (!supportCase || !teamNames.has(args.team))
+      return { error: "A known case and internal team are required." };
     const { caseId } = supportCase;
-    const priorityTier = args.team === "legal-urgent" && supportCase.legalHold ? "P0_LEGAL" : supportCase.priorityTier;
+    const priorityTier =
+      args.team === "legal-urgent" && supportCase.legalHold ? "P0_LEGAL" : supportCase.priorityTier;
     const teamKey = args.team.toUpperCase().replaceAll("-", "_");
-    const to = process.env[`ALERT_TO_${teamKey}`] || process.env.ALERT_TO_EMAIL || `${args.team}@brand-ops.local`;
+    const to =
+      process.env[`ALERT_TO_${teamKey}`] || process.env.ALERT_TO_EMAIL || `${args.team}@brand-ops.local`;
     const subject = `[${priorityTier}] ${args.followUp ? "Unacknowledged alert for" : "Review"} ${caseId}`;
     const body = `Open case ${caseId} in the Support Control Room and acknowledge the alert when you take ownership.`;
-    const receipt = await sendEmail({ to, subject, body, idempotencyKey: `support/${caseId}/${supportCase.createdAt}/${priorityTier}/${args.team}/${args.followUp ? "follow-up" : "initial"}` });
+    const receipt = await sendEmail({
+      to,
+      subject,
+      body,
+      idempotencyKey: `support/${caseId}/${supportCase.createdAt}/${priorityTier}/${args.incidentId || "initial"}/${args.team}/${args.followUp ? "follow-up" : "initial"}`,
+    });
     return { to, subject, body, receipt };
   }
   if (name === "mcp_get_order_and_refund") {
@@ -75,28 +85,16 @@ async function executeTool(name, args = {}) {
       (o) =>
         args.email &&
         (!cleanId || o.orderId === cleanId) &&
-        (!args.email || o.customerEmail.toLowerCase() === String(args.email).trim().toLowerCase())
+        (!args.email || o.customerEmail.toLowerCase() === String(args.email).trim().toLowerCase()),
     );
-    return matches.length === 1 ? matches[0] : { found:false, message:"No unique order found. Confirm the order number." };
+    return matches.length === 1
+      ? matches[0]
+      : { found: false, message: "No unique order found. Confirm the order number." };
   }
   if (name === "mcp_list_prioritized_queue") {
-    return [...store.cases].sort((a, b) => a.tierRank - b.tierRank ||
-      Number(b.priorityTier === "P1_FRAUD") - Number(a.priorityTier === "P1_FRAUD") ||
-      b.subScore - a.subScore || a.createdAt.localeCompare(b.createdAt));
+    return sortCasesByPriority(store.cases.filter(isActive));
   }
-  if (name === "mcp_list_defect_spikes") {
-    const cutoff = Date.now() - 24 * 3600_000;
-    const counts = {};
-    for (const c of store.cases) {
-      if (new Date(c.updatedAt).getTime() < cutoff) continue;
-      if (!c.productCategory || !c.defectSymptom) continue;
-      const key = `${c.productCategory}::${c.defectSymptom}`;
-      counts[key] = (counts[key] || 0) + 1;
-    }
-    return Object.entries(counts)
-      .filter(([, count]) => count >= 3)
-      .map(([k, count]) => ({ key: k, count }));
-  }
+  if (name === "mcp_list_defect_spikes") return detectProductSpikes(store.cases);
   return { error: `Unknown MCP tool: ${name}` };
 }
 
@@ -131,7 +129,7 @@ const server = http.createServer((req, res) => {
               capabilities: { tools: {} },
               serverInfo: { name: "store-ops-mcp", version: "1.0.0" },
             },
-          })
+          }),
         );
         return;
       }
@@ -158,7 +156,7 @@ const server = http.createServer((req, res) => {
             result: {
               content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
             },
-          })
+          }),
         );
         return;
       }
@@ -169,7 +167,7 @@ const server = http.createServer((req, res) => {
           jsonrpc: "2.0",
           id,
           error: { code: -32601, message: `Method not found: ${rpc.method}` },
-        })
+        }),
       );
     } catch (err) {
       res.writeHead(400, { "Content-Type": "application/json" });
