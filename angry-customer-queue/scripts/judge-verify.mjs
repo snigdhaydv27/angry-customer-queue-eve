@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -45,12 +45,17 @@ try {
   for (const item of ["agent", "mcp-server", "package.json", "tsconfig.json"]) {
     cpSync(path.join(project, item), path.join(sandbox, item), { recursive: true });
   }
+  const checks = spawnSync(process.execPath, [path.join(project,"scripts","verify-invariants.mjs")], {
+    env:{...process.env, SUPPORT_DATA_DIR:path.join(sandbox,"invariant-data"), SUPPORT_DEMO_MODE:"1"},
+    stdio:"inherit",
+  });
+  assert.equal(checks.status,0,"Store and delivery checks failed.");
   const evePort = await freePort();
   const mcpPort = await freePort();
   const data = path.join(sandbox, "support-data");
   const env = {
     ...process.env, SUPPORT_DEMO_MODE: "1", SUPPORT_JUDGE_FIXTURE_MODEL: "1",
-    SUPPORT_DATA_DIR: data, SUPPORT_OPERATOR_KEY: operatorKey, MCP_PORT: String(mcpPort),
+    SUPPORT_DATA_DIR: data, SUPPORT_OPERATOR_KEY: operatorKey, SUPPORT_OPERATOR_NAME: "Judge operator", SUPPORT_OPERATOR_KEYS: "", MCP_PORT: String(mcpPort),
     STORE_OPS_MCP_URL: "http://127.0.0.1:" + mcpPort + "/mcp",
   };
   const origin = "http://127.0.0.1:" + evePort;
@@ -58,15 +63,15 @@ try {
   const operatorHeaders = { "x-support-operator": operatorKey };
   const send = async (channel, input) => {
     const response = await fetch(inbound + channel + "?wait=1", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(input), signal: AbortSignal.timeout(35_000),
+      method: "POST", headers: { ...operatorHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ sourceEventId:randomUUID(), ...input }), signal: AbortSignal.timeout(35_000),
     });
     assert.ok(response.ok, await response.clone().text());
     const receipt = await response.json();
     assert.notEqual(receipt.status, "failed", JSON.stringify(receipt));
     return receipt;
   };
-  const queue = () => fetch(inbound + "queue").then((response) => response.json());
+  const queue = () => fetch(inbound + "queue", {headers:operatorHeaders}).then((response) => response.json());
   const approvals = () => fetch(inbound + "approvals", { headers: operatorHeaders }).then((response) => response.json());
   const action = (route, body) => fetch(inbound + route, {
     method: "POST", headers: { ...operatorHeaders, "content-type": "application/json" },
@@ -75,7 +80,7 @@ try {
   start(["mcp-server/server.mjs"], env);
   start([path.join(project, "node_modules", "eve", "bin", "eve.js"), "dev", "--no-ui", "--no-default-extensions", "--host", "127.0.0.1", "--port", String(evePort)], env);
   await until(
-    () => fetch(inbound + "queue", { signal: AbortSignal.timeout(1500) }).then((res) => res.ok).catch(() => false),
+    () => fetch(inbound + "queue", { headers:operatorHeaders, signal: AbortSignal.timeout(1500) }).then((res) => res.ok).catch(() => false),
     Boolean, "Eve did not start.", 60_000,
   );
 
@@ -85,6 +90,9 @@ try {
   assert.doesNotThrow(() => new Function(script), "Control Room script must parse.");
   assert.equal((await fetch(inbound + "approvals")).status, 403);
 
+  for (const [route,method] of [["queue","GET"],["orders","POST"],["reset","POST"],["webchat","POST"]]) {
+    assert.equal((await fetch(inbound + route,{method})).status,403);
+  }
   const initial = await send("instagram", { senderName: "Judge creator", senderHandle: "@judge.creator", text: "Where is the blender? Everyone should see this delay." });
   assert.equal(initial.status, "awaiting-input");
   const requests = await until(approvals, (items) => items.some((entry) => entry.tool === "post_public_reply"), "Eve never opened a public reply approval.");
@@ -142,7 +150,7 @@ try {
 
   const order = { orderId: "99102", customerName: "Demo Buyer", productName: "Blender" };
   const saveOrder = (input) => fetch(inbound + "orders", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+    method: "POST", headers: { ...operatorHeaders, "content-type": "application/json" }, body: JSON.stringify(input),
   });
   const savedOrder = await saveOrder({ ...order, customerEmail: "  Buyer@example.com  " });
   assert.equal(savedOrder.status, 200);
@@ -175,6 +183,43 @@ try {
   await until(queue, (value) => value.pendingActions.some((entry) => entry.caseId === approved.caseId && entry.status === "approved"), "Approval did not resume Eve and record the approved demo action.");
   console.log("PASS · Unauthorized and stale approvals are blocked; a valid approval resumes Eve.");
 
+  const hazardInput = {senderName:"Offline model", senderEmail:"offline@example.com",
+    sourceEventId:randomUUID(), text:"The appliance is sparking. [fixture model unavailable]"};
+  const sendOffline = () => fetch(inbound+"webchat?wait=1",{
+    method:"POST",headers:operatorHeaders,body:JSON.stringify(hazardInput)
+  }).then(res=>res.json());
+  const began = Date.now();
+  const [offline, replay] = await Promise.all([sendOffline(),sendOffline()]);
+  assert.ok(offline.duplicate || replay.duplicate);
+  assert.equal((offline.duplicate ? replay : offline).status,"failed");
+  assert.equal(offline.caseId,replay.caseId);
+  assert.ok(offline.customerReply && replay.customerReply);
+  assert.ok(Date.now()-began < 300000);
+  const outageSnapshot = await queue();
+  const outageCase = outageSnapshot.cases.find(c=>c.caseId===offline.caseId);
+  assert.equal(outageCase.messages.length,1);
+  assert.equal(outageCase.priorityTier,"P0_SAFETY");
+  assert.ok(outageSnapshot.alerts.some(a=>a.caseId===offline.caseId && a.targetChannel==="#field-safety"));
+  const changed = await fetch(inbound+"webchat",{method:"POST",headers:operatorHeaders,
+    body:JSON.stringify({...hazardInput,text:"Different complaint"})});
+  assert.equal(changed.status,409);
+  console.log("PASS · A failed model and simultaneous webhook replay preserve one safety case, alert and channel reply.");
+
+  const secondOrder = {...order,orderId:"99103",customerEmail:"buyer@example.com"};
+  assert.equal((await saveOrder(secondOrder)).status,200);
+  await send("email",{senderName:"Demo Buyer",senderEmail:secondOrder.customerEmail,orderId:secondOrder.orderId,text:"Please cancel and refund my order."});
+  const byEmail = (await queue()).cases.filter(c=>c.customerEmail===secondOrder.customerEmail);
+  assert.equal(byEmail.length,2);
+  assert.ok(byEmail.some(c=>c.orderId===order.orderId && c.activeIntent!=="cancel_refund"));
+  assert.ok(byEmail.some(c=>c.orderId===secondOrder.orderId && c.activeIntent==="cancel_refund"));
+
+  const simple = await send("webchat",{senderName:"Remote buyer",senderEmail:"remote@example.com",text:"My remote buttons are locked."});
+  assert.ok(simple.customerReply);
+  assert.equal((await queue()).cases.find(c=>c.caseId===simple.caseId).status,"open");
+  assert.equal((await action("replies/"+simple.eventKey+"/delivered")).status,204);
+  assert.equal((await queue()).cases.find(c=>c.caseId===simple.caseId).status,"auto_resolved");
+  console.log("PASS · Separate orders stay separate; a simple case closes only after channel acknowledgement.");
+
   const storeFile = path.join(data, "runtime-store.json");
   const store = JSON.parse(readFileSync(storeFile, "utf8"));
   store.alerts.find((entry) => entry.alertId === safetyAlert.alertId).createdAt = new Date(Date.now() - 6 * 60_000).toISOString();
@@ -186,7 +231,7 @@ try {
   }
   assert.equal((await queue()).alerts.filter((entry) => entry.followUpFor === safetyAlert.alertId).length, 1);
   assert.equal((await action("alerts/" + safetyAlert.alertId + "/acknowledge")).status, 200);
-  assert.ok((await queue()).alerts.find((entry) => entry.alertId === safetyAlert.alertId).acknowledgedAt);
+  assert.equal((await queue()).alerts.find((entry) => entry.alertId === safetyAlert.alertId).acknowledgedBy,"Judge operator");
   console.log("PASS · Native Eve schedule escalates unacknowledged P0 once; the operator can acknowledge it.");
 } catch (error) {
   console.error(error.message);

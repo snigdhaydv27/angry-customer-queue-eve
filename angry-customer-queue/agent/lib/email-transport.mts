@@ -14,7 +14,8 @@ export interface EmailReceipt {
 
 export async function sendEmail({ to, subject, body, idempotencyKey }: EmailInput): Promise<EmailReceipt> {
   const demo: EmailReceipt = { deliveryMode: "local_outbox", status: "demo_outbox" };
-  if (process.env.SUPPORT_DEMO_MODE === "1" || !to.includes("@") || to.endsWith(".local")) return demo;
+  if (process.env.SUPPORT_DEMO_MODE === "1") return demo;
+  if (!to.includes("@") || to.endsWith(".local")) return { ...demo, status:"failed", error:"No routable email recipient configured." };
   if (process.env.RESEND_API_KEY) {
     try {
       const { Resend } = await import("resend");
@@ -53,7 +54,7 @@ export async function sendEmail({ to, subject, body, idempotencyKey }: EmailInpu
       return { deliveryMode: "smtp", status: "failed", error: "SMTP transport error" };
     }
   }
-  return demo;
+  return { ...demo, status:"demo_outbox" };
 }
 
 export async function checkResendDelivery(providerMessageId: string): Promise<"provider_accepted" | "delivered" | "failed"> {

@@ -5,3 +5,5 @@ node_modules/
 .env
 data/runtime-store.json
 data/audit.jsonl
+
+data/writer.sqlite*

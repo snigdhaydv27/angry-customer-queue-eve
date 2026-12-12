@@ -1,5 +1,5 @@
 import { defineSchedule } from "eve/schedules";
-import { detectProductSpikes, loadStore, saveStore, sortCasesByPriority } from "../lib/store";
+import { detectProductSpikes, loadStore, updateStore, sortCasesByPriority } from "../lib/store";
 import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
 
 /**
@@ -69,19 +69,19 @@ export default defineSchedule({
       category: "team_alert",
     });
 
-    const latest = loadStore();
-    latest.alerts.unshift({
-      alertId: `SWEEP-${Date.now()}`,
-      caseId: breached[0]?.caseId ?? null,
-      targetChannel: "#nandini-triage",
-      priorityTier: "SCHEDULE_DIGEST",
-      title,
-      body,
-      createdAt: new Date().toISOString(),
-      deliveredToSlack: slackSent,
-      emailId: email.emailId,
-      deliveredToEmail: email.status === "delivered",
+    updateStore((latest) => {
+      latest.alerts.unshift({
+        alertId: `SWEEP-${Date.now()}`,
+        caseId: breached[0]?.caseId ?? null,
+        targetChannel: "#nandini-triage",
+        priorityTier: "SCHEDULE_DIGEST",
+        title,
+        body,
+        createdAt: new Date().toISOString(),
+        deliveredToSlack: slackSent,
+        emailId: email.emailId,
+        deliveredToEmail: email.status === "delivered",
+      });
     });
-    saveStore(latest);
   },
 });

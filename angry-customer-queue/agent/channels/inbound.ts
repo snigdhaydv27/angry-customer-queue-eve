@@ -6,29 +6,22 @@ import {
   appendAuditLog,
   loadStore,
   resetStore,
-  saveStore,
+  updateStore,
   sortCasesByPriority,
   type ChannelType,
 } from "../lib/store";
 import { renderControlRoomHtml } from "../lib/dashboard-html";
-import { acknowledgeAlert, isOperatorRequest, operator } from "../lib/operator";
+import { acknowledgeAlert, isOperatorRequest, operatorId, operator } from "../lib/operator";
 import { checkResendDelivery } from "../lib/email-transport.mts";
 
-interface InboundPayload {
-  senderName?: string;
-  senderEmail?: string;
-  senderHandle?: string;
-  orderId?: string;
-  followers?: number;
-  likes?: number;
-  attachmentName?: string;
-  text: string;
-}
+import { inboundSchema, recordIntake, findEvent, alertUrgentCase, type InboundPayload } from "../lib/intake";
+import { deliverSafety } from "../lib/safety-delivery";
 
-function formatInboundPrompt(channel: ChannelType, payload: InboundPayload): string {
+function formatInboundPrompt(channel: ChannelType, payload: InboundPayload, eventKey: string): string {
   const audience = channel === "instagram" || channel === "x" ? "public" : "private";
   const lines = [
     `[INBOUND COMPLAINT EVENT]`,
+    `eventKey: ${eventKey}`,
     `channel: ${channel}`,
     `audience: ${audience}`,
     `senderName: ${payload.senderName || "Unknown Customer"}`,
@@ -49,10 +42,8 @@ function formatInboundPrompt(channel: ChannelType, payload: InboundPayload): str
 }
 
 function makeThreadKey(channel: ChannelType, payload: InboundPayload): string {
-  if (payload.orderId) return `${channel}-order-${payload.orderId.replace(/^#/, "").trim()}`;
-  if (payload.senderEmail) return `${channel}-email-${payload.senderEmail.trim().toLowerCase()}`;
-  if (payload.senderHandle) return `${channel}-handle-${payload.senderHandle.trim().toLowerCase()}`;
-  return `${channel}-${(payload.senderName || "anon").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
+  const identity = (channel === "email" || channel === "webchat") ? payload.senderEmail : payload.senderHandle;
+  return JSON.stringify([channel, identity || crypto.randomUUID(), payload.orderId || null]);
 }
 
 // Seed ERP orders for unseen conflict scenarios.
@@ -75,42 +66,44 @@ async function seedOrder(request: Request): Promise<Response> {
     return Response.json({ error: "Enter a valid customer email." }, { status: 400 });
   }
 
-  const store = loadStore();
-  const existingIdx = store.orders.findIndex((o) => o.orderId === cleanId);
-  const record = {
-    orderId: cleanId,
-    customerName: body.customerName || "Custom Customer",
-    customerEmail: email || store.orders[existingIdx]?.customerEmail || `customer.${cleanId}@example.com`,
-    customerPhone: "+91-98000-00000",
-    productName: body.productName || "Home Appliance",
-    productCategory: body.productCategory || "other",
-    amountInr: Number(body.amountInr || 2999),
-    orderDate: new Date().toISOString().slice(0, 10),
-    status: body.status || "delayed",
-    deliveryEta: body.status === "delayed" ? "Delayed 48h at regional hub" : null,
-    refund:
-      body.refundStatus === "processed"
-        ? {
-            status: "processed" as const,
-            amountInr: Number(body.amountInr || 2999),
-            processedDate: new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10),
-            utr: `UTR-SEED-${cleanId}`,
-            method: "UPI / Razorpay Gateway",
-            note: "Refund already settled in gateway.",
-          }
-        : {
-            status: "none" as const,
-            amountInr: 0,
-            processedDate: null,
-            utr: null,
-            method: null,
-            note: "No refund initiated yet.",
-          },
-  };
+  if (body.amountInr != null && (!Number.isFinite(body.amountInr) || body.amountInr < 0)) return Response.json({error:"Invalid paid amount."},{status:400});
+  const record = updateStore(store => {
+    const existingIdx = store.orders.findIndex((o) => o.orderId === cleanId);
+    const record = {
+      orderId: cleanId,
+      customerName: body.customerName || "Custom Customer",
+      customerEmail: email || store.orders[existingIdx]?.customerEmail || `customer.${cleanId}@example.com`,
+      customerPhone: "+91-98000-00000",
+      productName: body.productName || "Home Appliance",
+      productCategory: body.productCategory || "other",
+      amountInr: body.amountInr ?? 2999,
+      orderDate: new Date().toISOString().slice(0, 10),
+      status: body.status || "delayed",
+      deliveryEta: body.status === "delayed" ? "Delayed 48h at regional hub" : null,
+      refund:
+        body.refundStatus === "processed"
+          ? {
+              status: "processed" as const,
+              amountInr: body.amountInr ?? 2999,
+              processedDate: new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10),
+              utr: `UTR-SEED-${cleanId}`,
+              method: "UPI / Razorpay Gateway",
+              note: "Refund already settled in gateway.",
+            }
+          : {
+              status: "none" as const,
+              amountInr: 0,
+              processedDate: null,
+              utr: null,
+              method: null,
+              note: "No refund initiated yet.",
+            },
+    };
 
-  if (existingIdx >= 0) store.orders[existingIdx] = record;
-  else store.orders.push(record);
-  saveStore(store);
+    if (existingIdx >= 0) store.orders[existingIdx] = record;
+    else store.orders.push(record);
+    return record;
+  });
   return Response.json({ ok: true, order: record });
 }
 
@@ -134,20 +127,20 @@ export default defineChannel({
       const review = input as Record<string, unknown>;
       const { caseId, caseVersion } = review;
       if (typeof caseId !== "string" || typeof caseVersion !== "number") return;
-      const store = loadStore();
-      const approvals = store.approvalRequests ??= [];
-      if (approvals.some((item) => item.interactionId === interactionId && item.sessionId === ctx.session.id)) return;
-      approvals.unshift({ interactionId, sessionId: ctx.session.id, address, caseId, caseVersion, tool: action.name, review });
-      saveStore(store);
+      updateStore(store => {
+        const approvals = store.approvalRequests ??= [];
+        if (approvals.some((item) => item.interactionId === interactionId && item.sessionId === ctx.session.id)) return;
+        approvals.unshift({ interactionId, sessionId: ctx.session.id, address, caseId, caseVersion, tool: action.name, review });
+      });
     },
     "interaction.settled"(event, ctx) {
-      const store = loadStore();
-      const item = store.approvalRequests?.find((request) =>
-        request.interactionId === event.data.interactionId && request.sessionId === ctx.session.id);
-      if (!item) return;
-      item.outcome = event.data.outcome;
-      saveStore(store);
-      appendAuditLog({ event: "approval_settled", caseId: item.caseId, tool: item.tool, outcome: item.outcome });
+      updateStore(store => {
+        const item = store.approvalRequests?.find((request) =>
+          request.interactionId === event.data.interactionId && request.sessionId === ctx.session.id);
+        if (!item) return;
+        item.outcome = event.data.outcome;
+        appendAuditLog({ event: "approval_settled", caseId: item.caseId, tool: item.tool, outcome: item.outcome });
+      });
     },
   },
   routes: [
@@ -159,7 +152,8 @@ export default defineChannel({
     }),
 
     // Live JSON snapshot of prioritized queue, alerts, outbox, and emerging defect spikes
-    GET("/eve/v1/inbound/queue", async () => {
+    GET("/eve/v1/inbound/queue", async (request, { requestIp }) => {
+      if (!isOperatorRequest(request, requestIp)) return new Response("Operator access required", { status: 403 });
       const store = loadStore();
       return Response.json({
         cases: sortCasesByPriority(store.cases),
@@ -186,7 +180,7 @@ export default defineChannel({
       if (!item || item.outcome) return new Response("This request is closed", { status: 409 });
       const supportCase = store.cases.find((entry) => entry.caseId === item.caseId);
       const stale = decision === "approve" && (!supportCase || supportCase.legalHold || supportCase.version !== item.caseVersion);
-      await from(item.address).respond([{ interactionId: item.interactionId, optionId: stale ? "deny" : decision }], { auth: operator });
+      await from(item.address).respond([{ interactionId: item.interactionId, optionId: stale ? "deny" : decision }], { auth: { ...operator, principalId: operatorId(request, requestIp)! } });
       return stale
         ? new Response("Case changed or is on legal hold. This request was denied.", { status: 409 })
         : Response.json({ ok: true }, { status: 202 });
@@ -194,7 +188,9 @@ export default defineChannel({
 
     POST("/eve/v1/inbound/alerts/:alertId/acknowledge", async (request, { requestIp, params }) => {
       if (!isOperatorRequest(request, requestIp)) return new Response("Operator access required", { status: 403 });
-      const alert = acknowledgeAlert(params.alertId);
+      const actor = operatorId(request, requestIp)!;
+      if (actor === "legacy-operator") return new Response("Configure a named operator credential to claim an alert.", {status:403});
+      const alert = acknowledgeAlert(params.alertId, actor);
       return alert ? Response.json(alert) : new Response("Alert not found", { status: 404 });
     }),
 
@@ -207,14 +203,26 @@ export default defineChannel({
       }
       try {
         const status = await checkResendDelivery(record.providerMessageId);
-        const store = loadStore();
-        const latest = store.outbox.find((entry) => entry.emailId === record.emailId);
+        const latest = updateStore(store => {
+          const email = store.outbox.find(entry => entry.emailId === record.emailId);
+          if (!email) return;
+          email.status = status;
+          if (email.category === "customer_reply" && email.messageId) {
+            const c = store.cases.find(item => item.caseId === email.caseId);
+            const m = c?.messages.find(item => item.id === email.messageId);
+            if (m?.safetyReceipt) m.safetyReceipt = status;
+            if (m && c && status === "delivered") {
+              m.deliveredAt ??= new Date().toISOString();
+              if (!c.legalHold && c.priorityTier === "P3_SIMPLE_FIX" && c.version === email.caseVersion &&
+                  c.messages.at(-1)?.id === m.id) c.status = "auto_resolved";
+            }
+          }
+          for (const alert of store.alerts) {
+            if (alert.emailId === record.emailId) alert.deliveredToEmail = status === "delivered";
+          }
+          return email;
+        });
         if (!latest) return new Response("Message no longer exists", { status: 404 });
-        latest.status = status;
-        for (const alert of store.alerts) {
-          if (alert.emailId === record.emailId) alert.deliveredToEmail = status === "delivered";
-        }
-        saveStore(store);
         appendAuditLog({ event: "email_receipt_checked", caseId: latest.caseId, emailId: latest.emailId, status });
         return Response.json({ status });
       } catch {
@@ -222,8 +230,22 @@ export default defineChannel({
       }
     }),
 
+    // A trusted private-chat adapter acknowledges only after presenting the reply.
+    POST("/eve/v1/inbound/replies/:eventKey/delivered", async (request, { requestIp, params }) => {
+      if (!isOperatorRequest(request, requestIp)) return new Response("Operator access required", {status:403});
+      const recorded = updateStore(store => {
+        const event = findEvent(store, params.eventKey);
+        if (!event || !event.m.customerReply || event.m.channel !== "webchat" || event.c.legalHold) return false;
+        event.m.deliveredAt ??= new Date().toISOString();
+        if (event.c.priorityTier === "P3_SIMPLE_FIX" && event.c.messages.at(-1)?.id === event.m.id) event.c.status = "auto_resolved";
+        return true;
+      });
+      return new Response(null,{status:recorded ? 204 : 409});
+    }),
+
     // Use one POST pattern so Eve can route both demo controls and inbound complaints.
-    POST("/eve/v1/inbound/:channel", async (request, { from, params, resolveSession }) => {
+    POST("/eve/v1/inbound/:channel", async (request, { from, params, resolveSession, requestIp }) => {
+      if (!isOperatorRequest(request, requestIp)) return new Response("Operator access required", { status: 403 });
       if (params.channel === "orders") return seedOrder(request);
       if (params.channel === "reset") return resetDemo();
 
@@ -231,18 +253,33 @@ export default defineChannel({
       if (!["email", "webchat", "instagram", "x"].includes(channel)) {
         return Response.json({ error: `Unsupported channel: ${channel}` }, { status: 400 });
       }
-      const payload = (await request.json()) as InboundPayload;
-      if (!payload?.text || !payload.text.trim()) {
-        return Response.json({ error: "Field 'text' is required." }, { status: 400 });
-      }
-
+      const parsed = inboundSchema.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) return Response.json({ error:"Invalid inbound complaint." }, { status:400 });
+      const payload = parsed.data;
+      const sourceId = request.headers.get("idempotency-key")?.trim() || payload.sourceEventId;
+      if (!sourceId) return Response.json({error:"Supply a stable sourceEventId or Idempotency-Key for this event."},{status:400});
+      if (sourceId.length > 200) return Response.json({error:"Event ID too long."},{status:400});
+      const { duplicate, conflict, c, m } = recordIntake(channel, payload, sourceId);
+      if (conflict) return Response.json({error:"Event ID already used for different content."},{status:409});
+      const ack = { caseId:c.caseId, eventKey:m.eventKey, sourceEventId:sourceId, customerReply:c.legalHold ? undefined : m.customerReply };
+      if (duplicate) return Response.json({ ...ack, duplicate:true, sessionId:m.sessionId, status:m.intakeStatus },{status:200});
+      await Promise.all([alertUrgentCase(c), deliverSafety(c.caseId, m.id)]);
+      const remember = (status: string, sessionId?: string) => updateStore(store => {
+        const msg = store.cases.find(item => item.caseId === c.caseId)?.messages.find(item => item.id === m.id);
+        if (msg) { msg.intakeStatus = status; if (sessionId) msg.sessionId = sessionId; }
+      });
       const baseThreadKey = makeThreadKey(channel, payload);
       const existingSession = await resolveSession(baseThreadKey);
       const waiting = existingSession && loadStore().approvalRequests?.some((item) => item.sessionId === existingSession.id && !item.outcome);
       const threadKey = waiting ? `${baseThreadKey}-follow-up-${crypto.randomUUID()}` : baseThreadKey;
       const handle = from(threadKey);
-      const sent = await handle.send(formatInboundPrompt(channel, payload), { auth: null });
-      const receipt = { ok: true, channel, threadKey, sessionId: sent.sessionId };
+      const sent = await handle.send(formatInboundPrompt(channel, payload, m.eventKey!), { auth: null }).catch(() => null);
+      if (!sent) {
+        remember("Needs human review");
+        return Response.json({ ...ack, status:"failed", message:"Complaint saved. Human triage required." },{status:202});
+      }
+      remember("Awaiting triage", sent.sessionId);
+      const receipt = { ...ack, ok: true, channel, threadKey, sessionId: sent.sessionId };
 
       if (new URL(request.url).searchParams.get("wait") !== "1") {
         return Response.json(receipt, { status: 202 });
@@ -251,6 +288,7 @@ export default defineChannel({
       const deadline = AbortSignal.timeout(90_000);
       try {
         const result = await sent.result({ signal: AbortSignal.any([request.signal, deadline]) });
+        remember(result.status === "failed" ? "Needs human review" : result.status);
         if (result.status === "failed") {
           const quotaExceeded = /quota|rate.limit|resource.exhausted|\b429\b/i.test(result.error.message);
           return Response.json({
@@ -261,7 +299,13 @@ export default defineChannel({
               : "Eve could not finish this complaint. Check the Eve terminal for details.",
           });
         }
-        return Response.json({ ...receipt, status: result.status, reply: result.reply });
+        const current = findEvent(loadStore(),m.eventKey);
+        if (result.status === "completed" && current && !current.m.classified) {
+          remember("Needs human review");
+          return Response.json({ ...receipt, status:"unconfirmed", message:"Complaint saved. Human triage is still required." },{status:202});
+        }
+        return Response.json({ ...receipt, status:result.status, reply:result.reply,
+          customerReply:current?.c.legalHold ? undefined : current?.m.customerReply });
       } catch (error) {
         if (!deadline.aborted) throw error;
         return Response.json({ ...receipt, status: "unconfirmed" }, { status: 202 });

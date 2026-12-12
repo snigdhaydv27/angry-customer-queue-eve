@@ -65,7 +65,7 @@ async function main() {
     const item = MORNING_QUEUE[i];
     const res = await fetch(`${BASE_URL}/eve/v1/inbound/${item.channel}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "", "idempotency-key": crypto.randomUUID() },
       body: JSON.stringify(item),
     });
     const data = await res.json();

@@ -1,5 +1,5 @@
 import { defineSchedule } from "eve/schedules";
-import { detectProductSpikes, loadStore, saveStore } from "../lib/store";
+import { detectProductSpikes, loadStore, updateStore } from "../lib/store";
 import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
 
 /**
@@ -59,19 +59,19 @@ export default defineSchedule({
       category: "daily_digest",
     });
 
-    const latest = loadStore();
-    latest.alerts.unshift({
-      alertId: `DIGEST-${Date.now()}`,
-      caseId: null,
-      targetChannel: "#product-digest",
-      priorityTier: "SCHEDULE_DIGEST",
-      title,
-      body,
-      createdAt: new Date().toISOString(),
-      deliveredToSlack: slackSent,
-      emailId: email.emailId,
-      deliveredToEmail: email.status === "delivered",
+    updateStore((latest) => {
+      latest.alerts.unshift({
+        alertId: `DIGEST-${Date.now()}`,
+        caseId: null,
+        targetChannel: "#product-digest",
+        priorityTier: "SCHEDULE_DIGEST",
+        title,
+        body,
+        createdAt: new Date().toISOString(),
+        deliveredToSlack: slackSent,
+        emailId: email.emailId,
+        deliveredToEmail: email.status === "delivered",
+      });
     });
-    saveStore(latest);
   },
 });

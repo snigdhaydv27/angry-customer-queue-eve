@@ -1,3 +1,5 @@
+import { eventKeyFromTurn } from "../lib/intake";
+import { deliverSafety } from "../lib/safety-delivery";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { appendAuditLog, loadStore } from "../lib/store";
@@ -12,7 +14,7 @@ export default defineTool({
       .string()
       .describe("Calm, immediate shut-off/unplug steps in the customer's language with NO financial promises."),
   }),
-  async execute({ caseId, customerName, safetyInstructions }) {
+  async execute({ caseId }, ctx) {
     const store = loadStore();
     const c = store.cases.find((item) => item.caseId === caseId);
 
@@ -23,27 +25,12 @@ export default defineTool({
       };
     }
 
-    const forbiddenPromise = /\b(free replacement|guaranteed refund|compensat|we will refund)\b/i;
-    if (forbiddenPromise.test(safetyInstructions)) {
-      return {
-        blocked: true,
-        reason:
-          "GUARDRAIL BLOCK: Immediate safety message must be strictly non-promissory (no refund/replacement promises without human approval). Rephrase to containment steps only.",
-      };
-    }
+    const eventKey = eventKeyFromTurn(ctx);
+    const message = eventKey ? c.messages.find(m => m.eventKey === eventKey) : c.messages.at(-1);
+    if (!message) return {blocked:true, reason:"Missing customer message."};
+    const delivery = await deliverSafety(caseId, message.id);
+    appendAuditLog({ event:"safety_guidance", caseId, messageId:message.id, status:delivery.status });
+    return { ...delivery, sent:delivery.status === "provider_accepted" || delivery.status === "delivered" };
 
-    appendAuditLog({
-      event: "immediate_safety_response_recorded",
-      caseId,
-      customerName,
-    });
-
-    return {
-      sent: false,
-      status: "demo_response_recorded",
-      caseId,
-      channel: c.messages[c.messages.length - 1]?.channel ?? "webchat",
-      response: safetyInstructions,
-    };
   },
 });

@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -41,6 +42,17 @@ export interface CaseMessage {
   text: string;
   receivedAt: string;
   intent?: string;
+  eventKey?: string;
+  fingerprint?: string;
+  verification?: { status: TriageTrace["recordVerification"]; summary: string; orderId?: string };
+
+  classified?: boolean;
+  sessionId?: string;
+  customerReply?: string;
+  deliveredAt?: string;
+  safetyAttemptAt?: string;
+  safetyReceipt?: string;
+  intakeStatus?: string;
 }
 
 export interface PendingAction {
@@ -63,7 +75,7 @@ export interface TriageTrace {
   languageDetected: string;
   tone: string;
   toneVsRiskOverride: string | null;
-  recordVerification: "VERIFIED_MATCH" | "CONFLICT_DETECTED" | "NOT_FOUND";
+  recordVerification: "VERIFIED_MATCH" | "CONFLICT_DETECTED" | "NOT_FOUND" | "UNAVAILABLE";
   recordSummary: string;
   identityLinkStatus: "NEW_CASE" | "AUTO_MERGED" | "SOFT_LINK_SUGGESTED";
   possibleRelatedCases: string[];
@@ -117,6 +129,7 @@ export interface TeamAlert {
   acknowledgedAt?: string;
   acknowledgedBy?: string;
   followUpFor?: string;
+  lastAttemptAt?: string;
 }
 
 export type EmailStatus = "demo_outbox" | "provider_accepted" | "delivered" | "failed";
@@ -141,6 +154,8 @@ export interface OutboxEmail {
   deliveryMode: "resend" | "smtp" | "local_outbox";
   status?: EmailStatus;
   providerMessageId?: string;
+  caseVersion?: number;
+  messageId?: string;
   error?: string;
   createdAt: string;
   caseId?: string | null;
@@ -319,12 +334,37 @@ export function createInitialSeedState(): StoreState {
   };
 }
 
+// The JSON snapshot remains readable by MCP. SQLite serializes all writers
+// across processes and releases the lock automatically if a worker exits.
+function withWriterLock<T>(operation: () => T): T {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const db = new DatabaseSync(path.join(DATA_DIR, "writer.sqlite"));
+  try {
+    db.exec("PRAGMA busy_timeout=10000; BEGIN IMMEDIATE");
+    return operation();
+  } finally {
+    db.close();
+  }
+}
+
+export function updateStore<T>(operation: (state: StoreState) => T): T {
+  return withWriterLock(() => {
+    const state = readSnapshot();
+    const result = operation(state);
+    writeSnapshot(state);
+    return result;
+  });
+}
+
 export function loadStore(): StoreState {
+  if (fs.existsSync(STORE_PATH)) return readSnapshot();
+  return updateStore(state => state);
+}
+
+function readSnapshot(): StoreState {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(STORE_PATH)) {
-    const initial = createInitialSeedState();
-    saveStore(initial);
-    return initial;
+    return createInitialSeedState();
   }
   return JSON.parse(retryFileAccess(() => fs.readFileSync(STORE_PATH, "utf-8"))) as StoreState;
 }
@@ -342,7 +382,7 @@ function retryFileAccess<T>(operation: () => T): T {
   }
 }
 
-export function saveStore(state: StoreState): void {
+function writeSnapshot(state: StoreState): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmpPath = `${STORE_PATH}.${randomUUID()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf-8");
@@ -356,7 +396,7 @@ export function saveStore(state: StoreState): void {
 
 export function resetStore(): StoreState {
   const fresh = createInitialSeedState();
-  saveStore(fresh);
+  withWriterLock(() => writeSnapshot(fresh));
   return fresh;
 }
 

@@ -198,14 +198,23 @@ function showSuccessToast(message) {
   successToastTimer = setTimeout(() => { toast.textContent = ""; }, 4500);
 }
 
+// Keep the event ID after an ambiguous network failure so a retry is safe.
+const uncertainSubmissions = new Map();
 async function submitComplaint(payload, waitForReply) {
+  const fingerprint = JSON.stringify(payload);
+  const sourceEventId = uncertainSubmissions.get(fingerprint) || crypto.randomUUID();
+  uncertainSubmissions.set(fingerprint,sourceEventId);
   const res = await fetch("/eve/v1/inbound/" + payload.channel + (waitForReply ? "?wait=1" : ""), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    headers: operatorHeaders(),
+    body: JSON.stringify({ ...payload, sourceEventId })
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Eve returned HTTP " + res.status + ".");
+  if (!res.ok) {
+    if ([400,403,409].includes(res.status)) uncertainSubmissions.delete(fingerprint);
+    throw new Error(data.error || "Eve returned HTTP " + res.status + ".");
+  }
+  uncertainSubmissions.delete(fingerprint);
   return data;
 }
 
@@ -280,7 +289,7 @@ async function seedOrder() {
   try {
     const response = await fetch("/eve/v1/inbound/orders", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: operatorHeaders(),
       body: JSON.stringify({
         orderId,
         customerEmail: emailField.value.trim(),
@@ -313,7 +322,8 @@ async function triggerSchedule(name) {
 }
 
 async function resetDemo() {
-  await fetch("/eve/v1/inbound/reset", { method: "POST" });
+  const result = await fetch("/eve/v1/inbound/reset", { method: "POST", headers: operatorHeaders() });
+  if (!result.ok) return setStatus("Store reset failed. Check operator access.");
   document.getElementById("threads").replaceChildren();
   document.getElementById("threadCount").textContent = "0 threads";
   document.getElementById("threadEmpty").hidden = false;
@@ -370,7 +380,8 @@ document.getElementById("operations").addEventListener("click", async (event) =>
 
 async function refresh() {
   try {
-    const res = await fetch("/eve/v1/inbound/queue");
+    const res = await fetch("/eve/v1/inbound/queue", {headers:operatorHeaders()});
+    if (!res.ok) { setStatus("Enter your operator key under Approvals to open the Control Room."); return; }
     const data = await res.json();
 
     const spikesBox = document.getElementById("spikesBox");
@@ -393,6 +404,8 @@ async function refresh() {
         '</div>' +
         '<div class="meta">Intent: <strong>' + esc(c.activeIntent) + '</strong> · Messages: ' + c.messages.length + ' · Channels: ' + esc([...new Set(c.messages.map(m => m.channel))].join(", ")) + ' · Score: ' + c.subScore + '</div>' +
         '<div class="msg-box"><strong>Latest (' + esc(latest?.channel) + '):</strong> ' + esc(latest?.text) + '</div>' +
+        (latest?.intakeStatus ? '<div class="meta">Intake · ' + esc(latest.intakeStatus) + '</div>' : '') +
+        (latest?.customerReply ? '<div class="msg-box"><strong>Customer guidance</strong> ' + esc(latest.customerReply) + '</div>' : '') +
         '<div class="trace">' +
           '<div><strong>Decision Trace:</strong> Lang=' + esc(c.trace?.languageDetected) + ' | Tone=' + esc(c.trace?.tone) + ' | Record=' + esc(c.trace?.recordVerification) + ' | Link=' + esc(c.trace?.identityLinkStatus) + '</div>' +
           (c.trace?.toneVsRiskOverride ? '<div style="color:#942d24;"><strong>Tone vs Risk:</strong> ' + esc(c.trace.toneVsRiskOverride) + '</div>' : '') +
@@ -402,18 +415,18 @@ async function refresh() {
         '</div>' +
       '</div>';
     }).join("") || '<div class="sub">Queue empty.</div>';
-    document.getElementById("alertsList").innerHTML = (data.alerts || []).slice(0, 12).map(a =>
+    document.getElementById("alertsList").innerHTML = (data.alerts || []).map(a =>
       '<div class="case-item">' +
         '<div class="case-head"><strong>' + esc(a.targetChannel) + '</strong><span class="badge ' + esc(a.priorityTier) + '">' + esc(a.priorityTier) + '</span></div>' +
         '<div style="font-size:12px;margin-top:4px;font-weight:600;">' + esc(a.title) + '</div>' +
         '<div class="meta">' + esc(a.caseId || '') + ' · ' + esc(a.createdAt) + '</div>' +
         '<pre>' + esc(a.body) + '</pre>' +
-        (a.acknowledgedAt ? '<div class="meta">Acknowledged at ' + esc(a.acknowledgedAt) + '</div>' :
+        (a.acknowledgedAt ? '<div class="meta">Acknowledged by ' + esc(a.acknowledgedBy) + ' at ' + esc(a.acknowledgedAt) + '</div>' :
           '<button data-operator-path="alerts/' + esc(encodeURIComponent(a.alertId)) + '/acknowledge">Acknowledge alert</button>') +
       '</div>'
     ).join("") || '<div class="sub">No team alerts yet.</div>';
 
-    document.getElementById("outboxList").innerHTML = (data.outbox || []).slice(0, 10).map(m =>
+    document.getElementById("outboxList").innerHTML = (data.outbox || []).map(m =>
       '<div class="case-item">' +
         '<div class="case-head"><strong>' + esc(m.subject) + '</strong><span class="pill">' + esc(m.status || m.deliveryMode) + '</span></div>' +
         '<div class="meta">To: ' + esc(m.to) + '</div>' +
@@ -429,7 +442,7 @@ async function refresh() {
     const approvals = response.ok ? await response.json() : [];
     const openCount = approvals.filter(a => !a.outcome).length;
     document.getElementById('approvalCount').textContent = openCount ? '(' + openCount + ')' : '';
-    document.getElementById('approvalsList').innerHTML = approvals.slice(0, 12).map(a => {
+    document.getElementById('approvalsList').innerHTML = approvals.sort((a,b) => Number(Boolean(a.outcome)) - Number(Boolean(b.outcome))).map(a => {
       const url = 'approvals/' + encodeURIComponent(a.sessionId) + '/' + encodeURIComponent(a.interactionId);
       const fields = Object.entries(a.review).filter(([key]) => key !== 'caseId' && key !== 'caseVersion');
       return '<div class="case-item"><div class="case-head"><strong>' + esc(a.caseId) +

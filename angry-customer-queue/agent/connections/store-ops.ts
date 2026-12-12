@@ -12,7 +12,7 @@ import { storeOpsUrl } from "../lib/store-ops-client";
 export default defineMcpClientConnection({
   url: storeOpsUrl,
   protocolVersionDiscovery: false,
-  tools: { block: ["send_internal_escalation"] },
+  tools: { block: ["send_internal_escalation", "mcp_get_order_and_refund", "mcp_list_prioritized_queue"] },
   description:
     "Store Ops MCP: look up orders, refund records, Instagram reach, prioritized cases, and emerging product spikes.",
 });

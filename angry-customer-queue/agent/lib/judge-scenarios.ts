@@ -9,6 +9,8 @@ export function calculate(prompt: string, history: string): NextStep {
   const senderEmail = metadata("senderEmail");
   const orderId = metadata("orderIdHint");
   const hasOrder = Boolean(orderId && orderId !== "none");
+  if (text.includes("[fixture model unavailable]")) throw new Error("Fixture model unavailable");
+  const simple = text.includes("remote buttons are locked");
   const safety = text.includes("current lag raha");
   const legal = text.includes("formal legal notice");
   const fraud = text.includes("extra cash");
@@ -34,7 +36,7 @@ export function calculate(prompt: string, history: string): NextStep {
           staffFraudMisconduct: fraud ? "suspected" : "none",
           publicPrRisk: pr ? "viral" : "none",
           financialOrStateConflict: false,
-          simpleSelfService: false,
+          simpleSelfService: simple,
         },
         extractedEntities: { requestedIntent: intent, orderId: hasOrder ? orderId : undefined },
         recordVerification: history.includes("VERIFIED_MATCH") ? "VERIFIED_MATCH" : "NOT_FOUND", recordSummary: "Judge fixture",
@@ -43,6 +45,9 @@ export function calculate(prompt: string, history: string): NextStep {
   }
   const caseId = history.match(/CASE-\d+/)?.[0];
   if (!caseId) return { text: "Fixture could not read the case tool result." };
+  if (simple && !called("prepare_self_service_reply")) {
+    return {tool:"prepare_self_service_reply",input:{reply:"Check whether the remote lock indicator is on."}};
+  }
   if ((safety || legal || pr) && !called("send_urgent_alert")) {
     return {
       tool: "send_urgent_alert",

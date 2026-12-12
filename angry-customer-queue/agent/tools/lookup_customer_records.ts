@@ -1,6 +1,7 @@
+import { eventKeyFromTurn, findEvent } from "../lib/intake";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { appendAuditLog, loadStore, type OrderRecord } from "../lib/store";
+import { appendAuditLog, loadStore, updateStore, type TriageTrace, type OrderRecord } from "../lib/store";
 import { callStoreOps } from "../lib/store-ops-client";
 
 export default defineTool({
@@ -15,50 +16,37 @@ export default defineTool({
       .optional()
       .describe("True if the customer claims they have NOT received a refund"),
   }),
-  async execute({ orderId, customerEmail, customerName, customerClaimAboutRefund }) {
+  async execute({ orderId, customerEmail, customerClaimAboutRefund }, ctx) {
+    const key = eventKeyFromTurn(ctx);
+    const inbound = findEvent(loadStore(), key);
+    if (key) customerEmail = inbound?.m.audience === "private" ? inbound.m.senderEmail : undefined;
     const cleanId = orderId?.replace(/^#/, "").trim();
     const email = customerEmail?.trim().toLowerCase();
     let order: OrderRecord | undefined;
     let source = "store_ops_mcp";
-    // Initialize the bundled demo ERP if this is the first request.
-    const store = loadStore();
-    if (!cleanId && !email) {
-      source = "no_order_or_email";
+    function evidence(status: TriageTrace["recordVerification"], summary: string) {
+      if (key) updateStore(store => {
+        const event = findEvent(store,key);
+        if (event) event.m.verification = {status, summary, orderId:order?.orderId};
+      });
+      return {verificationStatus:status, summary, source, order:order ?? null};
+    }
+    if (!email) {
+      source = "missing_customer_identity";
     } else {
       try {
-        const result = await callStoreOps<OrderRecord | { found: false }>("mcp_get_order_and_refund", { orderId: cleanId, email });
-        if ("orderId" in result && (!email || result.customerEmail.toLowerCase() === email)) order = result;
+        const result = await callStoreOps<OrderRecord | {found:false}>("mcp_get_order_and_refund",{orderId:cleanId,email});
+        if ("orderId" in result && result.customerEmail.toLowerCase() === email && (!cleanId || result.orderId === cleanId)) order = result;
       } catch {
-        source = "local_erp_fallback";
-        order = store.orders.find((entry) =>
-          (cleanId ? entry.orderId === cleanId : true) &&
-          (email ? entry.customerEmail.toLowerCase() === email : true));
+        return evidence("UNAVAILABLE","ERP unavailable. A human must verify the record.");
       }
       appendAuditLog({ event: "erp_lookup", source, outcome: order ? "found" : "not_found" });
     }
 
-    if (!order) {
-      return {
-        verificationStatus: "NOT_FOUND" as const,
-        order: null,
-        source,
-        summary:
-          "No direct D2C order record found matching the provided identifiers. May be missing order ID or purchased via an external marketplace (Amazon/Flipkart/dealer).",
-      };
+    if (!order) return evidence("NOT_FOUND","No unique order matches the customer identifiers.");
+    if (customerClaimAboutRefund && order.refund?.status === "processed") {
+      return evidence("CONFLICT_DETECTED",`ERP records a processed refund of ₹${order.refund.amountInr} on ${order.refund.processedDate}. Bank confirmation is required.`);
     }
-
-    const refundConflict =
-      Boolean(customerClaimAboutRefund) && order.refund?.status === "processed";
-
-    return {
-      verificationStatus: refundConflict
-        ? ("CONFLICT_DETECTED" as const)
-        : ("VERIFIED_MATCH" as const),
-      order,
-      source,
-      summary: refundConflict
-        ? `CONFLICT: Customer reports missing refund, but ERP shows ₹${order.refund?.amountInr} refund PROCESSED on ${order.refund?.processedDate} (UTR: ${order.refund?.utr} via ${order.refund?.method}). Human verification / bank trace recommended before replying.`
-        : `Verified Order #${order.orderId} (${order.productName}) — status: ${order.status}${order.deliveryEta ? `, ETA: ${order.deliveryEta}` : ""}.`,
-    };
+    return evidence("VERIFIED_MATCH",`Order #${order.orderId} (${order.productName}) is ${order.status}.`);
   },
 });

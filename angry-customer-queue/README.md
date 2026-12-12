@@ -10,7 +10,11 @@ Requires Node.js 24+. Run `npm install`, then `npm run judge:verify`. This start
 2. When Eve pauses, open **Queue, alerts & outbox → Approvals**. Review the case version and the exact proposed action. Click **Approve** or **Deny**. The Control Room answers the original Eve interaction, which resumes the parked turn. If another message has changed the case, the old request is denied and a new draft is required.
 3. For internal alerts, open **Team alerts → Acknowledge alert** when someone takes ownership. Internal escalations go out immediately. The P0 schedule checks every minute for alerts still unacknowledged after five minutes and escalates once. In `eve dev`, click **Check P0 acknowledgements** to run the schedule on demand. Automatic cron execution is available in the built app served by `eve start`.
 
-On the same computer, localhost review works with the operator key field empty unless `SUPPORT_OPERATOR_KEY` is set. For a shared demo, set that variable in `.env.local` and enter its value in the Control Room before reviewing. Keep the dashboard on a trusted local or private network. Approval of a public reply, refund, or cancellation is recorded as simulated.
+The dashboard shell is public. Data, mutations, inbound submissions, and delivery acknowledgements require the `x-support-operator` header. On loopback the dashboard supplies an empty header for local demos. For a team, configure `SUPPORT_OPERATOR_KEYS` as a JSON object mapping each operator name to a unique secret, then enter your own key under Approvals. A single operator can use `SUPPORT_OPERATOR_KEY` with `SUPPORT_OPERATOR_NAME`. Customer-facing clients should submit through a trusted server-side channel adapter that authenticates the sender. Keep these credentials off customer devices.
+
+Adapters must reuse the provider event ID as `sourceEventId` or `Idempotency-Key` for every redelivery. A repeated ID returns the existing receipt. Different content under the same ID returns HTTP 409. A private chat adapter displays only `customerReply`, then confirms presentation with `POST /eve/v1/inbound/replies/{eventKey}/delivered`. The separate `reply` is the operator's triage summary. Use the same event ID to retrieve guidance prepared after asynchronous intake. Email receipts distinguish preview, acceptance and delivery. Public posts and payments remain simulated.
+
+The local store uses a SQLite writer lock alongside its JSON snapshot. All workers must share the same local data directory. The P0 schedule retries failed specialist and follow-up deliveries and flags unassessed intake for human review. Configure each Slack destination using its own `SLACK_WEBHOOK_<TEAM>` from `.env.example`. The legacy `SLACK_WEBHOOK_URL` is used only for Nandini's triage channel.
 
 ## Live integrations
 
@@ -49,7 +53,7 @@ Copy `.env.example` to `.env.local` for a new checkout. An existing `AI_GATEWAY_
 - **Optional model override:** Set `EVE_MODEL_ID` to a Gemini model ID such as `gemini-3.5-flash-lite` or `google/gemini-3.5-flash-lite`.
 - **Optional MCP override:** `STORE_OPS_MCP_URL` *(defaults to `http://localhost:3100/mcp`)*
 - **Optional real Email alerts (auto-falls back to Local Email Outbox tab if unset):** `RESEND_API_KEY`, `EMAIL_FROM` **or** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, plus `ALERT_TO_EMAIL`
-- **Optional real Slack alerts (auto-falls back to Control Room UI if unset):** `SLACK_WEBHOOK_URL`
+- **Slack alerts:** Configure each specialist destination using its corresponding webhook in `.env.example`.
 
 Use the bundled demo complaints or other synthetic data on the direct Gemini API free tier. Google may use its free-tier inputs and outputs to improve its products. [Gemini API terms](https://aistudio.google.com/docs/terms)
 

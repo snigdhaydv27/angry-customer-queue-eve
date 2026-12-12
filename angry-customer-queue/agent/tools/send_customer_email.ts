@@ -1,7 +1,7 @@
 import { defineTool } from "eve/tools";
 import { operatorApproval } from "../lib/operator";
 import { z } from "zod";
-import { appendAuditLog, loadStore, saveStore } from "../lib/store";
+import { appendAuditLog, loadStore, updateStore } from "../lib/store";
 import { dispatchEmail } from "../lib/mailer";
 
 export default defineTool({
@@ -11,7 +11,7 @@ export default defineTool({
   inputSchema: z.object({
     caseId: z.string(),
     caseVersion: z.number().int().min(1),
-    toEmail: z.string(),
+    toEmail: z.email(),
     subject: z.string(),
     body: z.string(),
   }),
@@ -32,29 +32,34 @@ export default defineTool({
       };
     }
 
+    if (!c.customerEmail || c.customerEmail.toLowerCase() !== toEmail.trim().toLowerCase()) {
+      return { sent: false, reason: "Recipient must match the customer on this case." };
+    }
     const sentRecord = await dispatchEmail({
       to: toEmail,
       subject,
       body,
       category: "customer_reply",
+      caseVersion,
+      messageId: c.messages.at(-1)?.id,
       caseId,
     });
 
-    const updatedStore = loadStore();
-    updatedStore.pendingActions.unshift({
-      actionId: `EMAIL-${Date.now()}`,
-      caseId,
-      caseVersion,
-      type: "customer_email",
-      channel: "email",
-      target: toEmail,
-      draftContent: `Subject: ${subject}\n\n${body}`,
-      status: "approved",
-      createdAt: new Date().toISOString(),
-      decidedAt: new Date().toISOString(),
-      decidedBy: "Human Approver (HITL)",
+    updateStore((updatedStore) => {
+      updatedStore.pendingActions.unshift({
+        actionId: `EMAIL-${Date.now()}`,
+        caseId,
+        caseVersion,
+        type: "customer_email",
+        channel: "email",
+        target: toEmail,
+        draftContent: `Subject: ${subject}\n\n${body}`,
+        status: "approved",
+        createdAt: new Date().toISOString(),
+        decidedAt: new Date().toISOString(),
+        decidedBy: "Human Approver (HITL)",
+      });
     });
-    saveStore(updatedStore);
 
     appendAuditLog({
       event: "customer_email_dispatch_recorded",

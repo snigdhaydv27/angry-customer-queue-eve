@@ -13,7 +13,7 @@ function readStore() {
     if (fs.existsSync(STORE_PATH)) {
       return JSON.parse(fs.readFileSync(STORE_PATH, "utf-8"));
     }
-  } catch {}
+  } catch { throw new Error("Store snapshot unavailable"); }
   return { orders: [], cases: [], alerts: [], outbox: [] };
 }
 
@@ -71,13 +71,13 @@ async function executeTool(name, args = {}) {
   }
   if (name === "mcp_get_order_and_refund") {
     const cleanId = args.orderId ? String(args.orderId).replace(/^#/, "").trim() : null;
-    const order = store.orders.find(
+    const matches = store.orders.filter(
       (o) =>
-        (cleanId || args.email) &&
+        args.email &&
         (!cleanId || o.orderId === cleanId) &&
         (!args.email || o.customerEmail.toLowerCase() === String(args.email).trim().toLowerCase())
     );
-    return order || { found: false, message: "No matching D2C ERP order found." };
+    return matches.length === 1 ? matches[0] : { found:false, message:"No unique order found. Confirm the order number." };
   }
   if (name === "mcp_list_prioritized_queue") {
     return [...store.cases].sort((a, b) => a.tierRank - b.tierRank ||

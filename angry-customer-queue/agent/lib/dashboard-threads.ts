@@ -115,6 +115,6 @@ function finishThread(view, data) {
   const now = new Date();
   view.time.dateTime = now.toISOString();
   view.time.textContent = now.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
-  formatReply(view.reply,[data.message, data.reply].filter(Boolean).join("\n\n") || info[1]);
+  formatReply(view.reply,[data.message, data.customerReply, data.reply].filter(Boolean).join("\n\n") || info[1]);
 }
 `;
