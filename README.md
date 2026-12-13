@@ -1,8 +1,8 @@
 # The Angry Customer Queue
 
-**Team Name** · Error_404<br>
-**Team Members** · Aditya Rai and Snigdha Kumar<br>
-**College Name** · National Institute Of Technology Patna
+**Team Name** : Error_404<br>
+**Team Members** : Aditya Rai and Snigdha Kumar<br>
+**College Name** : National Institute Of Technology Patna
 
 **Live Deployed Link** · [https://angry-customer-queue-eve.vercel.app](https://angry-customer-queue-eve.vercel.app)<br>
 **Demo Video Explanation Link** [https://drive.google.com/drive/folders/1qB9Ftil31kcMFo495jIw3VmN3pwffVw3?usp=sharing](https://drive.google.com/drive/folders/1qB9Ftil31kcMFo495jIw3VmN3pwffVw3?usp=sharing)<br>
