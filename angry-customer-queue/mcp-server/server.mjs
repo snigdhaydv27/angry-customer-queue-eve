@@ -1,15 +1,21 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
-import {
-  loadStore as readStore,
-  isActive,
-  sortCasesByPriority,
-  detectProductSpikes,
-} from "../agent/lib/store.ts";
+import { readStore, isActive, sortCasesByPriority, detectProductSpikes } from "../agent/lib/store.ts";
 import { sendEmail } from "../agent/lib/email-transport.mts";
 import { lookupInstagramReach } from "./instagram.mjs";
 
 const PORT = Number(process.env.MCP_PORT || 3100);
-const teamNames = new Set(["field-safety", "legal-urgent", "fraud-ops", "nandini-triage", "product-digest"]);
+const teamNames = new Set([
+  "field-safety",
+  "legal-urgent",
+  "fraud-ops",
+  "nandini-triage",
+  "product-digest",
+  "duty-manager",
+]);
 
 const TOOLS = [
   {
@@ -34,8 +40,7 @@ const TOOLS = [
   },
   {
     name: "mcp_get_order_and_refund",
-    description:
-      "Fetch authoritative ERP order, technician assignment, and refund UTR status by orderId or email.",
+    description: "Fetch local demo order, technician assignment, and refund UTR status by orderId or email.",
     inputSchema: {
       type: "object",
       properties: {
@@ -57,10 +62,9 @@ const TOOLS = [
 ];
 
 async function executeTool(name, args = {}) {
-  const store = readStore();
   if (name === "lookup_instagram_reach") return lookupInstagramReach(args.handle);
   if (name === "send_internal_escalation") {
-    const supportCase = store.cases.find((item) => item.caseId === args.caseId);
+    const supportCase = readStore((s) => s.cases[0], { caseId: args.caseId });
     if (!supportCase || !teamNames.has(args.team))
       return { error: "A known case and internal team are required." };
     const { caseId } = supportCase;
@@ -81,7 +85,7 @@ async function executeTool(name, args = {}) {
   }
   if (name === "mcp_get_order_and_refund") {
     const cleanId = args.orderId ? String(args.orderId).replace(/^#/, "").trim() : null;
-    const matches = store.orders.filter(
+    const matches = readStore((s) => s.orders).filter(
       (o) =>
         args.email &&
         (!cleanId || o.orderId === cleanId) &&
@@ -92,88 +96,49 @@ async function executeTool(name, args = {}) {
       : { found: false, message: "No unique order found. Confirm the order number." };
   }
   if (name === "mcp_list_prioritized_queue") {
-    return sortCasesByPriority(store.cases.filter(isActive));
+    return sortCasesByPriority(readStore((s) => s.cases, { tokens: ["active"] }).filter(isActive));
   }
-  if (name === "mcp_list_defect_spikes") return detectProductSpikes(store.cases);
+  if (name === "mcp_list_defect_spikes") return detectProductSpikes(readStore((s) => s.cases));
   return { error: `Unknown MCP tool: ${name}` };
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
+  if (req.headers.origin || !["127.0.0.1:" + PORT, "localhost:" + PORT].includes(req.headers.host)) {
+    res.writeHead(403).end();
+    return;
+  }
   if (req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true, service: "store-ops-mcp" }));
     return;
   }
 
-  if (req.url !== "/mcp" || req.method !== "POST") {
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "POST /mcp expected" }));
-    return;
-  }
+  const expected = Buffer.from("Bearer " + (process.env.STORE_OPS_KEY || ""));
+  const submitted = Buffer.from(req.headers.authorization || "");
+  if (!process.env.STORE_OPS_KEY || submitted.length !== expected.length || !timingSafeEqual(submitted, expected))
+    return res.writeHead(401).end();
+  if (req.url !== "/mcp") return res.writeHead(404).end();
+  if (req.method !== "POST") return res.writeHead(405, { Allow: "POST" }).end();
 
-  let raw = "";
-  req.on("data", (chunk) => (raw += chunk));
-  req.on("end", async () => {
-    try {
-      const rpc = JSON.parse(raw || "{}");
-      const id = rpc.id ?? null;
-
-      if (rpc.method === "initialize") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id,
-            result: {
-              protocolVersion: "2025-03-26",
-              capabilities: { tools: {} },
-              serverInfo: { name: "store-ops-mcp", version: "1.0.0" },
-            },
-          }),
-        );
-        return;
-      }
-
-      if (rpc.method === "notifications/initialized") {
-        res.writeHead(202);
-        res.end();
-        return;
-      }
-
-      if (rpc.method === "tools/list") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id, result: { tools: TOOLS } }));
-        return;
-      }
-
-      if (rpc.method === "tools/call") {
-        const output = await executeTool(rpc.params?.name, rpc.params?.arguments);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id,
-            result: {
-              content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
-            },
-          }),
-        );
-        return;
-      }
-
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32601, message: `Method not found: ${rpc.method}` },
-        }),
-      );
-    } catch (err) {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: String(err) } }));
-    }
+  // Each request uses a stateless Streamable HTTP transport.
+  const mcp = new Server({ name: "store-ops-mcp", version: "1.0.0" }, { capabilities: { tools: {} } });
+  mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+  mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    const result = await executeTool(params.name, params.arguments);
+    return { content: [{ type: "text", text: JSON.stringify(result) }], isError: Boolean(result.error) };
   });
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  res.on("close", () => void mcp.close());
+  try {
+    await mcp.connect(transport);
+    await transport.handleRequest(req, res);
+  } catch {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  }
 });
 
 server.listen(PORT, "127.0.0.1", () => {

@@ -34,14 +34,17 @@ async function deliver(input: AlertInput, dedupeKey?: string): Promise<TeamAlert
   const reservation = updateStore((store) => {
     const previous = dedupeKey ? store.alerts.find((item) => item.dedupeKey === dedupeKey) : undefined;
     const last = previous?.lastAttemptAt || previous?.createdAt;
-    const receipt = store.outbox.find((m) => previous?.emailId && m.emailId === previous.emailId);
+    const receipt = previous?.emailId ? store.outbox.find((m) => m.emailId === previous.emailId) : undefined;
     const accepted =
       previous?.deliveredToSlack ||
       ["provider_accepted", "delivered"].includes(receipt?.status ?? "") ||
       (receipt?.status === "demo_outbox" && process.env.SUPPORT_DEMO_MODE === "1");
     if (
       previous &&
-      (previous.acknowledgedAt || accepted || (last && Date.now() - Date.parse(last) < 60_000))
+      (previous.acknowledgedAt ||
+        accepted ||
+        (previous.attempts ?? 0) >= 5 ||
+        (last && Date.now() - Date.parse(last) < 60_000 * 2 ** Math.max(0, (previous.attempts ?? 1) - 1)))
     ) {
       return { alert: previous, send: false };
     }
@@ -59,6 +62,7 @@ async function deliver(input: AlertInput, dedupeKey?: string): Promise<TeamAlert
       deliveredToSlack: false,
       deliveredToEmail: false,
     };
+    alert.attempts = (alert.attempts ?? 0) + 1;
     alert.lastAttemptAt = new Date().toISOString();
     if (!previous) store.alerts.unshift(alert);
     return { alert, send: true };

@@ -4,7 +4,7 @@ import { appendAuditLog } from "../lib/store";
 
 /**
  * Runtime audit hook recording session lifecycle & HITL interaction checkpoints
- * into data/audit.jsonl for legal defensibility and operational metrics.
+ * into data/audit.jsonl for local operational diagnostics.
  */
 export default defineHook({
   events: {

@@ -1,18 +1,18 @@
 import { dashboardStyles } from "./dashboard-styles.js";
 import { dashboardThreadScript } from "./dashboard-threads.js";
 
-export function renderControlRoomHtml(): string {
+export function renderControlRoomHtml(demoMode = false, showDemoAdmin = false): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nandini's Control Room — Angry Customer Queue (eve)</title>
+  <title>QueueGuard AI | Support Control Room</title>
   <style>${dashboardStyles}</style>
 </head>
 <body>
 <aside id="rail">
-<div class="logo"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="10" fill="#6846ee"/><path d="M6 12l10-6 10 6-10 6z" fill="white"/><path d="M7 17l9 5 9-5M7 22l9 5 9-5" stroke="white" stroke-width="2" stroke-linecap="round"/></svg><b>Control Room</b></div>
+<div class="logo"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="10" fill="#6846ee"/><path d="M6 12l10-6 10 6-10 6z" fill="white"/><path d="M7 17l9 5 9-5M7 22l9 5 9-5" stroke="white" stroke-width="2" stroke-linecap="round"/></svg><b>QueueGuard AI</b></div>
 <nav>
 <small>Workspace</small>
 <button data-view="casesPanel" aria-current="page" data-icon="inbox">Priority queue <i id="caseCount"></i></button>
@@ -22,18 +22,18 @@ export function renderControlRoomHtml(): string {
 <button data-view="outboxPanel" data-icon="mail">Email outbox</button>
 <small>Demo tools</small>
 <button data-view="samples" data-icon="grid">Sample complaints</button>
-<button data-view="orders" data-icon="box">ERP test orders</button>
+${!showDemoAdmin ? "" : '<button data-view="orders" data-icon="box">Demo orders</button>'}
 <small>Schedules</small>
 <button data-icon="clock" onclick="triggerSchedule('sla-sweep')">Run SLA sweep</button>
 <button data-icon="shield" onclick="triggerSchedule('p0-acknowledgement')">Check P0 alerts</button>
 <button data-icon="chart" onclick="triggerSchedule('daily-product-digest')">Run EOD digest</button>
 </nav>
-<button onclick="resetDemo()" data-icon="reset">Reset store</button>
-<footer><span class="avatar">N</span><div><b>Nandini</b><div class="meta">Support lead</div></div></footer>
+${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset store</button>'}
+<footer><span class="avatar">SL</span><div><b>Support Lead</b><div class="meta">Customer support</div></div></footer>
 </aside>
 <button id="shade" aria-label="Close navigation" onclick="toggleRail()"></button>
 <main id="operations">
-<header><button id="menu" aria-label="Toggle navigation" onclick="toggleRail()" data-icon="panel"></button><div class="crumb">Workspace　/　</div><b id="crumb">Priority queue</b><time id="date"></time><span id="live">Connecting</span><button data-icon="refresh" aria-label="Refresh queue" onclick="refresh()"></button></header>
+<header><button id="menu" aria-label="Toggle navigation" onclick="toggleRail()" data-icon="panel"></button><div class="crumb"><strong><span>QueueGuard AI · </span>Support Control Room</strong><div>Urgency over anger. Risk over arrival time.</div></div><b id="crumb">Priority queue</b><time id="date"></time><span id="live">Connecting</span><button data-icon="refresh" aria-label="Refresh queue" onclick="refresh()"></button></header>
 <div class="page">
 <div class="title"><h1 id="heading">Priority queue</h1><button id="morningBatch" data-icon="play" onclick="fireAllMorningQueue()">Run morning queue</button><button class="primary" data-icon="plus" onclick="openCompose()">New complaint</button></div>
 <section id="casesPanel" class="view">
@@ -45,7 +45,7 @@ export function renderControlRoomHtml(): string {
 </div>
 <div id="spikesBox"></div>
 <div class="desk">
-<section class="card list"><div class="case-head"><h2 id="listTitle">All cases</h2><span id="shownCount" class="meta"></span><button id="archive" onclick="toggleArchive()">Show resolved</button></div>
+<section class="card list"><div class="case-head"><h2 id="listTitle">All cases</h2><span id="shownCount" class="meta"></span><button id="archive" onclick="toggleArchive()">Show resolved</button><button id="moreCases" hidden onclick="showMore()">Show more</button></div>
 <div class="filters"><label data-icon="search"><input type="search" id="search" placeholder="Search cases…" aria-label="Search cases" oninput="renderCases()"></label><select aria-label="Filter by priority" id="risk" onchange="renderCases()"><option value="">All risks</option><option value="0">P0</option><option value="1">P1</option><option value="2">P2</option><option value="3">P3</option></select></div>
 <div id="queueList">Loading cases…</div></section>
 <section class="card" id="reader" tabindex="0" aria-label="Selected case"></section>
@@ -59,7 +59,7 @@ export function renderControlRoomHtml(): string {
           </div>
         </section>
           <section class="card view" id="alertsPanel" aria-label="Team alerts" hidden><h2>Team alerts</h2><div class="record-list" tabindex="0" id="alertsList" role="region" aria-label="Alert list"></div></section>
-          <section class="card view" id="approvalsPanel" aria-label="Approvals" hidden><h2>Review requested actions</h2><label>Operator key <input id="operatorKey" type="password" autocomplete="off" placeholder="Optional on localhost"></label> <button class="primary" onclick="refresh()">Load approvals</button><div class="record-list" id="approvalsList" aria-live="polite"></div></section>
+          <section class="card view" id="approvalsPanel" aria-label="Approvals" hidden><h2>Review requested actions</h2>${demoMode ? '<p class="sub">Local demo · Public replies and email are simulated. Finance approval and admin actions require named credentials.</p>' : '<label>Operator key <input id="operatorKey" type="password" autocomplete="off" placeholder="Required"></label> <button class="primary" onclick="refresh()">Load approvals</button>'}<div class="record-list" id="approvalsList" aria-live="polite"></div></section>
           <section class="card view" id="outboxPanel" aria-label="Email outbox" hidden><h2>Email outbox</h2><div class="record-list" tabindex="0" id="outboxList" role="region" aria-label="Outbound messages"></div></section>
       <div class="card view" hidden id="samples">
         <h2>Sample complaints</h2>
@@ -108,6 +108,23 @@ export function renderControlRoomHtml(): string {
         </div>
       </section>
 </div></main>
+<dialog id="mergeDialog" aria-labelledby="mergeTitle">
+  <form id="mergeForm">
+    <h2 id="mergeTitle">Merge cases</h2>
+    <p id="mergeDestination"></p>
+    <label for="mergeLookup">Other active case ID or order ID</label>
+    <input id="mergeLookup" list="mergeOptions" placeholder="CASE-1002 or #88213" autocomplete="off" aria-describedby="mergeMatch" autofocus>
+    <datalist id="mergeOptions"></datalist>
+    <p id="mergeMatch" role="status"></p>
+    <div id="mergeReference" hidden>
+      <label for="mergeProof">Private verification reference (6–200 characters)</label>
+      <input id="mergeProof" maxlength="200" autocomplete="off" placeholder="Do not enter passwords or codes">
+    </div>
+    <label id="mergeConsent" hidden><input type="checkbox" id="mergeVerified"> I verified both identities privately. I understand pending approvals will become stale.</label>
+    <p id="mergeError" class="form-error" role="alert"></p>
+    <div class="merge-actions"><button type="button" id="mergeCancel">Cancel</button><button class="primary" id="mergeSubmit">Merge cases</button></div>
+  </form>
+</dialog>
 <dialog id="composer"><button class="close" onclick="this.closest('dialog').close()" aria-label="Close">×</button>
       <section class="card compose" id="compose" aria-labelledby="composeTitle">
         <h2 id="composeTitle">New complaint</h2>
@@ -140,7 +157,7 @@ export function renderControlRoomHtml(): string {
         </div>
         <div class="row">
           <div>
-            <label for="c_followers">Demo follower count (IG/X)</label>
+            <label for="c_followers">Unverified followers (display only)</label>
             <input id="c_followers" type="number" value="0" />
           </div>
           <div>
@@ -201,7 +218,9 @@ function selectSection(id){
 document.querySelectorAll('[data-view]').forEach(el=>el.onclick=()=>selectSection(el.dataset.view));
 let selected=null;
 function filterRisk(value){
- archive=value==="done";$('risk').value=archive?"":value;$('search').value="";
+ const nextArchive=value==="done";
+ if(nextArchive!==archive){archive=nextArchive; historyLimit=archive?100:0; revision=-1;void refresh();}
+ $('risk').value=archive?"":value;$('search').value="";
  $('archive').textContent=archive?"Show active":"Show resolved";
  $('queueList').scrollTop=0;
  renderCases()
@@ -216,7 +235,7 @@ function renderCases(){
  const done=c=>["closed","auto_resolved"].includes(c.status);
  const active=all.filter(c=>!done(c));
  $('caseCount').textContent=$('openTotal').textContent=active.length;
- $('doneTotal').textContent=all.length-active.length;
+ $('doneTotal').textContent=dashboard.archived??0;
  $('urgentTotal').textContent=active.filter(c=>!c.tierRank).length;
  const rows=all.filter(c=>done(c)===archive && (!$('risk').value||String(c.tierRank)===$('risk').value) && (!q||[c.caseId,c.customerName,c.orderId,c.customerEmail,...c.messages.map(m=>m.text)].join(' ').toLowerCase().includes(q)));
  const risk=$('risk').value;
@@ -225,10 +244,11 @@ function renderCases(){
  const current=archive?3:risk==="0"?1:risk?-1:0;
  if(i!==2)tab.setAttribute('aria-pressed',String(i===current));
  });
- $('shownCount').textContent=rows.length+' shown';
+ $('shownCount').textContent=Math.min(rows.length,displayLimit)+' of '+rows.length+' shown';
+ $('moreCases').hidden=rows.length<=displayLimit && (!archive || historyLimit>=(dashboard.archived??0));
  const current=rows.find(c=>c.caseId===selected)||rows[0];
  selected=current?.caseId;
- const html=rows.map(c=>{
+ const html=rows.slice(0,displayLimit).map(c=>{
  const m=c.messages.at(-1);
  return '<button class="ticket" data-ticket="'+esc(c.caseId)+'" aria-pressed="'+(c===current)+'">'+face(c.customerName)+'<div><div class="case-head"><b>'+esc(c.customerName)+'</b><time>'+when(m)+'</time></div><div class="snippet">'+esc(m.text)+'</div><div class="tags">'+badge(c)+esc(channelName(m))+' <span>·</span> '+esc(c.caseId)+'</div></div></button>'
  }).join('')||'<p class="empty">No matching cases</p>';
@@ -244,8 +264,8 @@ function renderCases(){
  reader.innerHTML='<div class="case-head person">'+face(c.customerName)+'<div><h2>'+esc(c.customerName)+'</h2><div class="meta">'+esc(c.caseId)+' · '+(c.orderId?'Order #'+esc(c.orderId):'No order number')+'</div></div>'+badge(c)+'</div>'+
  (c.legalHold?'<strong class="badge P0_LEGAL">Legal hold · No customer contact</strong>':'')+
  '<div class="reader-body"><h3>Conversation <span>'+c.messages.length+'</span></h3>'+
- c.messages.map(m=>'<article><div class="meta">'+icon(m.channel==="email"?"mail":"chat")+esc(channelName(m))+' · '+when(m)+'</div><div class="message">'+esc(m.text)+'</div>'+(m.attachmentName?'<small>'+esc(m.attachmentName)+'</small>':'')+(m.customerReply?'<div class="reply"><b>Customer guidance · '+(m.deliveredAt?'Presented':'Prepared')+'</b><br>'+esc(m.customerReply)+'</div>':'')+'</article>').join('')+
- '<div class="assessment"><b>'+icon("star")+' Eve assessment</b><div id="summary"></div><div class="tags">'+[c.activeIntent,t.languageDetected,t.tone,t.recordVerification,t.identityLinkStatus,"Score "+c.subScore].filter(Boolean).map(v=>'<span class="pill">'+esc(v?.replaceAll("_"," "))+'</span>').join('')+'</div><p>'+esc(t.recordSummary)+(t.toneVsRiskOverride?'<br>'+esc(t.toneVsRiskOverride):'')+(t.instagramReach?'<br>Instagram reach · '+esc(t.instagramReach.status)+' · '+esc(t.instagramReach.source)+' · '+esc(t.instagramReach.followers??"Unknown"):'')+'</p><div class="meta">'+esc(c.messages.at(-1).intakeStatus||"")+'</div></div>'+
+ c.messages.map(m=>'<article><div class="meta">'+icon(m.channel==="email"?"mail":"chat")+esc(channelName(m))+' · '+when(m)+'</div><div class="message">'+esc(m.text)+'</div>'+(m.audience==="public"&&m.sourceId?'<small>Source · '+esc(m.sourceId)+'</small>':'')+(m.attachmentName?'<small>'+esc(m.attachmentName)+'</small>':'')+(m.safetyDraft&&!c.legalHold?'<p>Safety draft · requires approval · '+esc(m.safetyDraft)+'</p>':'')+(m.customerReply?'<div class="reply"><b>Customer guidance · '+(m.deliveredAt?'Presented':'Prepared')+'</b><br>'+esc(m.customerReply)+'</div>':'')+'</article>').join('')+
+ '<div class="assessment"><b>'+icon("star")+' Eve assessment</b><div id="summary"></div><div class="tags">'+[c.activeIntent,t.languageDetected,t.tone,t.recordVerification,t.identityLinkStatus,"Score "+c.subScore].filter(Boolean).map(v=>'<span class="pill">'+esc(v?.replaceAll("_"," "))+'</span>').join('')+'</div><p>'+esc(t.recordSummary)+(t.toneVsRiskOverride?'<br>'+esc(t.toneVsRiskOverride):'')+(t.socialReach?'<br>Social reach · '+esc(t.socialReach.status)+' · '+esc(t.socialReach.source)+' · '+esc(t.socialReach.followers??"Unknown"):'')+'</p><div class="meta">'+esc(c.messages.at(-1).intakeStatus||"")+'</div></div>'+
  caseTools(c)+'</div>';
  formatReply($('summary'),t.reasoningSummary||'Awaiting assessment');
 }
@@ -421,8 +441,9 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 }
 
+const demoMode = ${JSON.stringify(demoMode)};
 function operatorHeaders() {
-  return { "content-type": "application/json", "x-support-operator": document.getElementById("operatorKey").value };
+  return { "content-type": "application/json", "x-support-operator": demoMode ? "local-demo" : document.getElementById("operatorKey").value };
 }
 
 document.getElementById("operations").addEventListener("click", async (event) => {
@@ -448,20 +469,98 @@ let archive=false,caseCache=[];
 function toggleArchive(){
   filterRisk(archive?"":"done");
 }
+function mergeTarget(cases,id,raw){
+  const key=raw.trim().replace(/^#/,"").toUpperCase();
+  const active=cases.filter(c=>c.messages.length && !["closed","auto_resolved"].includes(c.status));
+  if(!key)return {error:"Enter another active case ID or order ID."};
+  const direct=active.find(c=>c.caseId.toUpperCase()===key);
+  if(direct?.caseId===id)return {error:"This case is already open. Choose a different case."};
+  if(direct)return {other:direct};
+  const orders=active.filter(c=>c.orderId && c.orderId.replace(/^#/,"").toUpperCase()===key);
+  const matches=orders.filter(c=>c.caseId!==id);
+  if(matches.length===1)return {other:matches[0]};
+  if(matches.length>1)return {error:"Several cases share this order. Enter a case ID from "+matches.map(c=>c.caseId).join(", ")+"."};
+  return {error:orders.length?"Only the current case has that order ID. Choose another case.":"No active case found. Check the case ID or order ID and try again."};
+}
+function openMerge(current,version){
+  if(!current || current.version!==version)return setStatus("Case changed. Refresh and try again.");
+  const dialog=$("mergeDialog"),form=$("mergeForm"),lookup=$("mergeLookup"),submit=$("mergeSubmit");
+  const describe=c=>c.caseId+" · "+c.customerName+(c.orderId?" · Order #"+c.orderId:"");
+  const candidates=caseCache.slice();
+  form.reset();
+  $("mergeDestination").textContent="Keep "+describe(current);
+  $("mergeOptions").replaceChildren(...candidates.filter(c=>c.caseId!==current.caseId && c.messages.length && !["closed","auto_resolved"].includes(c.status)).map(c=>new Option(describe(c),c.caseId)));
+  let target,busy=false;
+  function match(){
+    const {other,error}=mergeTarget(candidates,current.caseId,lookup.value);
+    target=other;
+    $("mergeError").textContent="";
+    $("mergeVerified").checked=false;
+    $("mergeProof").value="";
+    $("mergeReference").hidden=!other || Boolean(current.customerEmail)===Boolean(other.customerEmail);
+    $("mergeConsent").hidden=!other;
+    $("mergeMatch").textContent=other?"Add history from "+describe(other):error;
+    $("mergeMatch").className=other?"":lookup.value?"form-error":"sub";
+    submit.disabled=!other;
+  }
+  match();
+  lookup.oninput=match;
+  $("mergeCancel").onclick=()=>dialog.close();
+  dialog.oncancel=e=>{if(busy)e.preventDefault();};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(busy || !target)return;
+    const error=$("mergeError");
+    const verification=$("mergeReference").hidden?undefined:$("mergeProof").value.trim();
+    if(verification!==undefined && verification.length<6)return error.textContent="Enter a verification reference of at least 6 characters.";
+    if(!$("mergeVerified").checked)return error.textContent="Verify both identities and tick the confirmation box first.";
+    busy=true;
+    for(const control of form.elements)control.disabled=true;
+    error.textContent="";
+    submit.textContent="Merging…";
+    try{
+      const result=await fetch("/eve/v1/inbound/cases/"+encodeURIComponent(current.caseId)+"/change",{
+        method:"POST",headers:operatorHeaders(),signal:AbortSignal.timeout(15000),
+        body:JSON.stringify({action:"merge",version,value:target.caseId,otherVersion:target.version,verification})
+      });
+      if(!result.ok){
+        error.textContent=(await result.text()) || "Merge failed. Refresh the queue and try again.";
+        return;
+      }
+      dialog.close();
+      showSuccessToast("Merged "+target.caseId+" into "+current.caseId+".");
+      await refresh();
+    }catch{
+      error.textContent="Merge unconfirmed. Check the queue before trying again.";
+    }finally{
+      busy=false;
+      for(const control of form.elements)control.disabled=false;
+      submit.textContent="Merge cases";
+    }
+  };
+  dialog.showModal();
+}
 async function caseAction(id,action,version){
-  const prompts={transfer:"Assign to operator",resolve:"What resolved this case?",merge:"After verifying both identities privately, enter the other active case ID to combine its history."};
+  const current=caseCache.find(c=>c.caseId===id);
+  if(action==="merge")return openMerge(current,version);
+  let messageId;
+  if(["dismiss","release","assess"].includes(action)){
+    const candidates=current.messages.filter(m=>action==="assess"?m.eventKey&&!m.classified:m.incident?.[action==="dismiss"?"safety":"legal"]);
+    const index=candidates.length===1?0:Number(prompt("Select the report number\\n"+candidates.map((m,i)=>(i+1)+". "+m.text.slice(0,90)).join("\\n")))-1;
+    messageId=candidates[index]?.id;
+    if(!messageId)return;
+  }
+  const prompts={assess:"Record your assessment after reviewing this message. Existing incident flags stay active.",chronology:"Confirm that the displayed message order is correct. Record the evidence, or cancel and request a fresh customer confirmation.",release:"Why is this legal hold incorrect?",dismiss:"Why is this safety flag a false positive?",transfer:"Assign to operator",resolve:"What resolved this case?"};
   const value=prompts[action]?prompt(prompts[action])?.trim():undefined;
   if(prompts[action]&&!value)return;
-  const other=caseCache.find(c=>c.caseId===value);
-  if(action==="merge" && (!other||!confirm("Confirm verified link with "+other.customerName+" · "+value+"? Pending approvals will become stale.")))return;
   const res=await fetch("/eve/v1/inbound/cases/"+encodeURIComponent(id)+"/change",{
-    method:"POST",headers:operatorHeaders(),body:JSON.stringify({action,version,value,otherVersion:other?.version})
+    method:"POST",headers:operatorHeaders(),body:JSON.stringify({action,version,value,messageId})
   });
   setStatus(res.ok?"Case updated.":await res.text());
   await refresh();
 }
 function caseTools(c){
-  const buttons=archive?["reopen"]:["claim","transfer","resolve","merge"];
+  const buttons=archive?["reopen"]:["claim","transfer","resolve","merge",...(c.priorityTier==="P0_SAFETY"?["dismiss"]:[]),...(c.legalHold?["release"]:[]),...(c.orderingConflict?["chronology"]:[]),...(c.messages.some(m=>m.eventKey&&!m.classified)?["assess"]:[])];
   return '<div class="meta ownership">'+esc(c.status.replaceAll("_"," "))+' · '+esc(c.owner||"Unassigned")+' · Opened '+esc(new Date(c.createdAt).toLocaleString())+
     (c.trace.possibleRelatedCases?.length?' · Check identity with '+esc(c.trace.possibleRelatedCases.join(", ")):'')+'</div>'+
     '<details data-case="'+esc(c.caseId)+'"><summary>Decision log</summary><p>'+esc((c.trace.guardrailsApplied||[]).join(" · "))+'</p>'+
@@ -472,14 +571,37 @@ document.getElementById("reader").addEventListener("click",event=>{
  const b=event.target.closest("[data-case-action]");
  if(b)caseAction(b.dataset.id,b.dataset.caseAction,Number(b.dataset.version)).catch(()=>setStatus("Unable to save. Refresh to check the case."));
 });
-let refreshing=false;
+let refreshing=false,revision=-1,historyLimit=0,displayLimit=100;
+let dashboard={cases:[],alerts:[],outbox:[],approvals:[],spikes:[]};
+function showMore(){
+  displayLimit+=100;
+  if(archive){historyLimit+=100;revision=-1;void refresh();}
+  renderCases();
+}
+function rankCases(a,b){
+  return a.tierRank-b.tierRank || Number(b.priorityTier==="P1_FRAUD")-Number(a.priorityTier==="P1_FRAUD") ||
+   b.subScore-a.subScore || Number(!!a.owner)-Number(!!b.owner) || Date.parse(a.createdAt)-Date.parse(b.createdAt);
+}
+$('operatorKey')?.addEventListener("input",()=>{revision=-1;caseCache=[];renderCases();});
+
 async function refresh() {
   if(refreshing)return;
   refreshing=true;
   try {
-    const res = await fetch("/eve/v1/inbound/queue", {headers:operatorHeaders()});
-    if (!res.ok) { $("live").className="";$("live").textContent="Locked";setStatus("Enter your operator key under Approvals to open the Control Room."); return; }
-    const data = await res.json();
+    const cursor=revision,limit=historyLimit,headers=operatorHeaders();
+    const res = await fetch("/eve/v1/inbound/changes?since="+cursor+"&history="+limit, {headers,cache:"no-store"});
+    if(cursor!==revision||limit!==historyLimit||headers["x-support-operator"]!==operatorHeaders()["x-support-operator"])return;
+    if(res.status===204){$("live").textContent="Live";$("live").className="online";return;}
+    if (!res.ok && ![401,403].includes(res.status)) throw new Error("Queue unavailable ("+res.status+")");
+    if (!res.ok) { revision=-1;caseCache=[];dashboard={cases:[],alerts:[],outbox:[],approvals:[],spikes:[]};renderCases();
+      for(const id of ["alertsList","approvalsList","outboxList","spikesBox"])$(id).textContent="";
+      $("live").className="";$("live").textContent="Locked";setStatus(demoMode ? "Demo session ended. Refresh this page to reconnect." : "Enter your operator key under Approvals to open the Support Control Room."); return; }
+    const patch=await res.json();
+    if(cursor!==revision||limit!==historyLimit||headers["x-support-operator"]!==operatorHeaders()["x-support-operator"])return;
+    const changed=new Set(patch.changes);
+    const cases=patch.reset?patch.cases:dashboard.cases.filter(c=>!changed.has(c.caseId)).concat(patch.cases);
+    const data={...dashboard,...patch,cases:cases.sort(rankCases)};
+    dashboard=data;
 
     const spikesBox = document.getElementById("spikesBox");
     if (data.spikes && data.spikes.length) {
@@ -503,10 +625,11 @@ async function refresh() {
     $('alertCount').textContent=(data.alerts||[]).filter(a=>!a.acknowledgedAt).length;
     document.getElementById("alertsList").innerHTML = (data.alerts || []).map(a =>
       '<div class="case-item">' +
-        '<div class="case-head"><strong>' + esc(a.targetChannel) + '</strong><span class="badge ' + esc(a.priorityTier) + '">' + esc(a.priorityTier) + '</span></div>' +
+        '<div class="case-head"><strong>' + esc(a.targetChannel==="#nandini-triage"?"Support Lead":a.targetChannel) + '</strong><span class="badge ' + esc(a.priorityTier) + '">' + esc(a.priorityTier) + '</span></div>' +
         '<div style="font-size:12px;margin-top:4px;font-weight:600;">' + esc(a.title) + '</div>' +
         '<div class="meta">' + esc(a.caseId || '') + ' · ' + esc(a.createdAt) + '</div>' +
         '<pre>' + esc(a.body) + '</pre>' +
+        (a.attempts>=5&&!a.deliveredToSlack&&!a.acknowledgedAt&&!data.outbox.some(m=>m.emailId===a.emailId&&["provider_accepted","delivered","demo_outbox"].includes(m.status))?'<strong>Delivery failed after five attempts. Contact the team directly.</strong>':'')+
         (a.acknowledgedAt ? '<div class="meta">Acknowledged by ' + esc(a.acknowledgedBy) + ' at ' + esc(a.acknowledgedAt) + '</div>' :
           '<button class="primary" data-operator-path="alerts/' + esc(encodeURIComponent(a.alertId)) + '/acknowledge">Acknowledge alert</button>') +
       '</div>'
@@ -524,21 +647,21 @@ async function refresh() {
       '</div>'
     ).join("") || '<div class="sub">No outbound emails yet.</div>';
 
-    const response = await fetch('/eve/v1/inbound/approvals', { headers: operatorHeaders() });
-    const approvals = response.ok ? await response.json() : [];
-    const isStale=a=>!data.cases.some(c=>c.caseId===a.caseId && c.version===a.caseVersion && !c.legalHold && !["closed","auto_resolved"].includes(c.status));
+    const approvals = data.approvals;
+    const isStale=a=>!data.cases.some(c=>c.caseId===a.caseId && c.version===a.caseVersion && !c.legalHold && !c.orderingConflict && !["closed","auto_resolved"].includes(c.status));
     const openCount = approvals.filter(a => !a.outcome && !isStale(a)).length;
-    $('pendingTotal').textContent=$('approvalCount').textContent=response.ok?openCount:"–";
+    $('pendingTotal').textContent=$('approvalCount').textContent=openCount;
     document.getElementById('approvalsList').innerHTML = approvals.sort((a,b) => Number(Boolean(a.outcome)) - Number(Boolean(b.outcome))).map(a => {
       const url = 'approvals/' + encodeURIComponent(a.sessionId) + '/' + encodeURIComponent(a.interactionId);
       const fields = Object.entries(a.review).filter(([key]) => key !== 'caseId' && key !== 'caseVersion');
       return '<div class="case-item"><div class="case-head"><strong>' + esc(a.caseId) +
         ' (v' + esc(a.caseVersion) + ') · ' + esc(a.tool.replaceAll('_', ' ')) + '</strong></div>' +
         '<pre>' + esc(fields.map(([key, value]) => key + ': ' + value).join('\\n')) + '</pre>' +
-        (a.outcome ? '<span class="pill">' + esc(a.outcome) + '</span>' :
-          (isStale(a)?'<span class="pill">Superseded</span> ':'<button data-operator-path="' + esc(url) + '" data-decision="approve">Approve</button> ') +
+        (a.outcome ? '<span class="pill">' + esc(a.outcome) + (a.decidedBy?" · "+esc(a.decidedBy):"") + '</span>' :
+          demoMode && a.tool==="process_refund_or_cancel" ? '<span class="pill">Named finance reviewer required</span>' : (isStale(a)?'<span class="pill">Superseded</span> ':'<button data-operator-path="' + esc(url) + '" data-decision="approve">Approve</button> ') +
           '<button data-operator-path="' + esc(url) + '" data-decision="deny">Deny</button>') + '</div>';
-    }).join('') || '<div class="sub">' + (response.ok ? 'No approval requests yet.' : 'Enter the operator key to view requests.') + '</div>';
+    }).join('') || '<div class="sub">' + 'No approval requests yet.' + '</div>';
+    revision=data.revision;
   } catch (e) { $("live").className="";$("live").textContent="Offline";console.error(e); } finally {refreshing=false;}
 }
 

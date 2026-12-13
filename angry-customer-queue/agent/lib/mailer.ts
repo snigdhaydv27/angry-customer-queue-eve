@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sendEmail, type EmailReceipt } from "./email-transport.mts";
-import { loadStore, updateStore, type OutboxEmail } from "./store";
+import { updateStore, type OutboxEmail } from "./store";
 
 export interface SendMailInput {
   to: string;
@@ -11,13 +11,14 @@ export interface SendMailInput {
   receipt?: EmailReceipt;
   idempotencyKey?: string;
   caseVersion?: number;
+  canSend?:()=>boolean;
   messageId?: string;
 }
 
 export async function dispatchEmail(input: SendMailInput): Promise<OutboxEmail> {
   const emailId = `MAIL-${randomUUID()}`;
   const recipient = input.to || process.env.ALERT_TO_EMAIL || "nandini.ops@brand-demo.local";
-  const receipt = input.receipt ?? await sendEmail({ ...input, to: recipient });
+  const receipt = input.receipt ?? (await sendEmail({ ...input, to: recipient }));
   const record: OutboxEmail = {
     emailId,
     to: recipient,
@@ -37,9 +38,14 @@ export async function dispatchEmail(input: SendMailInput): Promise<OutboxEmail> 
   return record;
 }
 
-export async function dispatchSlackWebhook(title: string, body: string, targetChannel: string): Promise<boolean> {
+export async function dispatchSlackWebhook(
+  title: string,
+  body: string,
+  targetChannel: string,
+): Promise<boolean> {
   const team = targetChannel.slice(1).toUpperCase().replaceAll("-", "_");
-  const url = process.env["SLACK_WEBHOOK_" + team]?.trim() ||
+  const url =
+    process.env["SLACK_WEBHOOK_" + team]?.trim() ||
     (targetChannel === "#nandini-triage" ? process.env.SLACK_WEBHOOK_URL?.trim() : undefined);
   if (!url || process.env.SUPPORT_DEMO_MODE === "1") return false;
   try {

@@ -4,7 +4,7 @@ import { detectProductSpikes, loadStore, sortCasesByPriority } from "../lib/stor
 
 export default defineTool({
   description:
-    "Retrieve Nandini's live prioritized support queue sorted by (Risk Tier, Sub-Score, Wait Time), plus SLA wait-time breaches and emerging product defect spikes.",
+    "Retrieve the Support Lead's live prioritized support queue sorted by (Risk Tier, Sub-Score, Wait Time), plus SLA wait-time breaches and emerging product defect spikes.",
   inputSchema: z.object({
     slaThresholdMinutes: z.number().optional().default(30),
   }),
@@ -22,7 +22,9 @@ export default defineTool({
     const now = Date.now();
 
     const queue = sorted.map((c) => {
-      const waitMinutes = Math.max(0, Math.round((now - new Date(c.createdAt).getTime()) / 60_000));
+      const last = c.messages.at(-1);
+      const waitMinutes =
+        !last || last.deliveredAt ? 0 : Math.max(0, Math.floor((now - Date.parse(last.receivedAt)) / 60_000));
       const slaBreached =
         c.status !== "closed" &&
         c.status !== "auto_resolved" &&

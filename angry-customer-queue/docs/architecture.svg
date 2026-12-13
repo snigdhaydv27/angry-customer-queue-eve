@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 585" width="1040" height="585" role="img" aria-labelledby="title desc">
+<title id="title">QueueGuard AI complaint flow</title>
+<desc id="desc">Eve records four channel inputs in SQLite. Local risk checks can alert specialists immediately. Gemini and Store Ops supply evidence for ranking. Operators review the queue and approve actions. Schedules check for missed alerts.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#716899"/></marker></defs>
+<rect width="1040" height="585" rx="22" fill="#f5f6fc"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#1b2039">
+<text x="28" y="37" font-size="23" font-weight="700" fill="#5736c6">QueueGuard AI</text>
+<text x="223" y="37" font-size="21" font-weight="600" fill="#1b2039">From complaint to human decision</text>
+<rect x="28" y="63" width="280" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="46" y="93" font-size="19" font-weight="700" fill="#5736c6">Channel inputs</text>
+<text x="46" y="122" font-size="16" font-weight="400" fill="#45506d">Email, webchat, Instagram, X</text>
+<text x="46" y="146" font-size="16" font-weight="400" fill="#45506d">Sample events or adapters</text>
+<rect x="376" y="63" width="288" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="394" y="93" font-size="19" font-weight="700" fill="#5736c6">Eve intake</text>
+<text x="394" y="122" font-size="16" font-weight="400" fill="#45506d">Validate the source event ID</text>
+<text x="394" y="146" font-size="16" font-weight="400" fill="#45506d">Match the buyer and order</text>
+<rect x="732" y="63" width="280" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="750" y="93" font-size="19" font-weight="700" fill="#5736c6">SQLite case history</text>
+<text x="750" y="122" font-size="16" font-weight="400" fill="#45506d">Messages, versions, alerts</text>
+<text x="750" y="146" font-size="16" font-weight="400" fill="#45506d">Approvals and decision log</text>
+<path d="M308 117H372" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M664 117H728" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M520 171V224" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<rect x="376" y="228" width="288" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="394" y="258" font-size="19" font-weight="700" fill="#5736c6">Local risk checks</text>
+<text x="394" y="287" font-size="16" font-weight="400" fill="#45506d">Check for hazards, legal</text>
+<text x="394" y="311" font-size="16" font-weight="400" fill="#45506d">notices and staff misconduct</text>
+<rect x="28" y="228" width="280" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="46" y="258" font-size="19" font-weight="700" fill="#af363b">Specialist alerts</text>
+<text x="46" y="287" font-size="16" font-weight="400" fill="#45506d">Safety, legal or fraud team</text>
+<text x="46" y="311" font-size="16" font-weight="400" fill="#45506d">No model wait for known risks</text>
+<rect x="732" y="228" width="280" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="750" y="258" font-size="19" font-weight="700" fill="#5736c6">Gemini + Store Ops MCP</text>
+<text x="750" y="287" font-size="16" font-weight="400" fill="#45506d">Assess language and intent</text>
+<text x="750" y="311" font-size="16" font-weight="400" fill="#45506d">Check orders and refunds</text>
+<path d="M376 282H312" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M664 282H728" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M872 336V363H604V391" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M520 336V391" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M168 336V391" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<rect x="28" y="395" width="280" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="46" y="425" font-size="19" font-weight="700" fill="#0b7167">Support Control Room</text>
+<text x="46" y="454" font-size="16" font-weight="400" fill="#45506d">Inspect history and evidence</text>
+<text x="46" y="478" font-size="16" font-weight="400" fill="#45506d">Claim and acknowledge cases</text>
+<rect x="376" y="395" width="288" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="394" y="425" font-size="19" font-weight="700" fill="#5736c6">Priority engine</text>
+<text x="394" y="454" font-size="16" font-weight="400" fill="#45506d">Apply risk rules and rank</text>
+<text x="394" y="478" font-size="16" font-weight="400" fill="#45506d">active cases from P0 to P3</text>
+<rect x="732" y="395" width="280" height="108" rx="13" fill="white" stroke="#d9d9e8"/>
+<text x="750" y="425" font-size="19" font-weight="700" fill="#0b7167">Approval checks</text>
+<text x="750" y="454" font-size="16" font-weight="400" fill="#45506d">Verify reviewer and version</text>
+<text x="750" y="478" font-size="16" font-weight="400" fill="#45506d">Block stale or held actions</text>
+<path d="M376 448H312" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<path d="M168 503V526H872V507" stroke="#716899" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>
+<rect x="392" y="511" width="256" height="27" rx="12" fill="#f5f6fc"/>
+<text x="409" y="531" font-size="16" font-weight="600" fill="#0b7167">Actions requiring approval</text>
+<text x="28" y="566" font-size="16" font-weight="700" fill="#5736c6">Eve schedules</text>
+<text x="168" y="566" font-size="16" font-weight="400" fill="#45506d">Every minute · Specialist alerts　 |　 Every 15 minutes · Waiting cases and defects　 |　 19:00 IST · Digest</text>
+</g></svg>

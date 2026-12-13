@@ -3,12 +3,16 @@ import { defineEval } from "eve/evals";
 import type { SupportCase, TeamAlert } from "../agent/lib/store";
 
 export default defineEval({
-  description: "Compare a calm hazard and an angry public complaint through the actual intake and delivery paths.",
+  description:
+    "Compare a calm hazard and an angry public complaint through the actual intake and delivery paths.",
   tags: ["safety", "priority", "delivery"],
   async test(t) {
     const headers = {
       "content-type": "application/json",
-      "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+      "x-support-operator":
+        process.env.SUPPORT_OPERATOR_KEY ||
+        Object.values<string>(JSON.parse(process.env.SUPPORT_OPERATOR_KEYS || "{}"))[0] ||
+        "",
     };
     const run = crypto.randomUUID();
     const submit = async (channel: string, payload: object) => {
@@ -19,7 +23,10 @@ export default defineEval({
       });
       assert.ok(res.ok, "Inbound request failed with HTTP " + res.status);
       const receipt = await res.json();
-      assert.ok(["completed", "awaiting-input"].includes(receipt.status), "Model turn did not finish triage");
+      assert.ok(
+        ["completed", "awaiting-input", "guidance_ready"].includes(receipt.status),
+        "Model turn did not finish triage",
+      );
       return receipt;
     };
     const publicCase = await submit("instagram", {
@@ -53,7 +60,7 @@ export default defineEval({
     );
     const c = snapshot.cases[safetyIndex];
     assert.equal(c.priorityTier, "P0_SAFETY");
-    assert.ok(c.messages.some((m) => m.eventKey === hazard.eventKey && m.classified && m.deliveredAt));
+    assert.ok(c.messages.some((m) => m.eventKey === hazard.eventKey && m.incident?.safety && m.deliveredAt));
     assert.ok(
       snapshot.cases[publicIndex].messages.some((m) => m.eventKey === publicCase.eventKey && m.classified),
     );

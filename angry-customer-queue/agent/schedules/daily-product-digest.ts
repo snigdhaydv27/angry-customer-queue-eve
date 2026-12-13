@@ -1,17 +1,17 @@
 import { defineSchedule } from "eve/schedules";
-import { detectProductSpikes, loadStore, updateStore } from "../lib/store";
+import { detectProductSpikes, readStore, updateStore } from "../lib/store";
 import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
 
 /**
  * End-of-day (7:00 PM IST) Product & Support Operations Digest.
- * Summarizes complaint themes across all 4 channels for Product Engineering & Nandini.
+ * Summarizes complaint themes across all 4 channels for Product Engineering and the Support Lead.
  * Test locally on demand: POST /eve/v1/dev/schedules/daily-product-digest
  */
 export default defineSchedule({
   cron: "0 19 * * *",
   timezone: "Asia/Kolkata",
   async run() {
-    const store = loadStore();
+    const store = readStore((s) => ({ cases: s.cases }), { recentOrActive: true });
     const byTier: Record<string, number> = {};
     const byChannel: Record<string, number> = {};
     const byProduct: Record<string, number> = {};

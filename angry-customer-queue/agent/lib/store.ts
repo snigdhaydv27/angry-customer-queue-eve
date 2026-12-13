@@ -1,12 +1,21 @@
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 export type ChannelType = "email" | "webchat" | "instagram" | "x";
 export type PriorityTier =
-  "P0_SAFETY" | "P0_LEGAL" | "P1_FRAUD" | "P1_PR_VIRAL" | "P2_CONFLICT" | "P2_STANDARD" | "P3_SIMPLE_FIX";
+  | "P0_SAFETY"
+  | "P0_LEGAL"
+  | "P1_REVIEW"
+  | "P1_FRAUD"
+  | "P1_PR_VIRAL"
+  | "P2_CONFLICT"
+  | "P2_STANDARD"
+  | "P3_SIMPLE_FIX";
 
 export interface OrderRecord {
+  recordVersion?: number;
   orderId: string;
   customerName: string;
   customerEmail: string;
@@ -35,6 +44,7 @@ export interface CaseMessage {
   senderName: string;
   senderHandle?: string;
   senderEmail?: string;
+  trustedMetrics?: boolean;
   followers?: number;
   likes?: number;
   attachmentName?: string;
@@ -43,8 +53,14 @@ export interface CaseMessage {
   receivedAt: string;
   intent?: string;
   eventKey?: string;
+  sourceId?: string;
   fingerprint?: string;
-  verification?: { status: TriageTrace["recordVerification"]; summary: string; orderId?: string };
+  verification?: {
+    status: TriageTrace["recordVerification"];
+    summary: string;
+    recordVersion?: number;
+    orderId?: string;
+  };
 
   occurredAt?: string;
   threadId?: string;
@@ -55,18 +71,25 @@ export interface CaseMessage {
   sessionId?: string;
   customerReply?: string;
   deliveredAt?: string;
+  safetyDraft?: string;
   safetyAttemptAt?: string;
   safetyReceipt?: string;
   intakeStatus?: string;
 }
 
 export interface PendingAction {
+  orderId?: string;
+  financialKind?: string;
+  recordVersion?: number;
+  actionType?: string;
+  external?: { state: "ready" | "claimed" | "completed" | "failed"; reference?: string; at?: string };
   actionId: string;
   caseId: string;
   caseVersion: number;
   type: "public_reply" | "customer_email" | "refund_or_cancel";
   channel: ChannelType;
   target: string;
+  sourceId?: string;
   draftContent: string;
   amountInr?: number;
   status: "pending_approval" | "approved" | "denied" | "superseded";
@@ -87,6 +110,7 @@ export interface TriageTrace {
   guardrailsApplied: string[];
   reasoningSummary: string;
   suspectedQueueGaming: boolean;
+  socialReach?: InstagramReach;
   instagramReach?: InstagramReach;
 }
 
@@ -111,6 +135,7 @@ export interface SupportCase {
   priorityTier: PriorityTier;
   tierRank: number; // 0 = highest
   subScore: number; // higher = more urgent within tier
+  orderingConflict?: boolean;
   legalHold: boolean;
   owner?: string;
   resolution?: string;
@@ -125,7 +150,13 @@ export interface SupportCase {
 export interface TeamAlert {
   alertId: string;
   caseId: string | null;
-  targetChannel: "#field-safety" | "#legal-urgent" | "#fraud-ops" | "#nandini-triage" | "#product-digest";
+  targetChannel:
+    | "#field-safety"
+    | "#legal-urgent"
+    | "#fraud-ops"
+    | "#nandini-triage"
+    | "#product-digest"
+    | "#duty-manager";
   priorityTier: PriorityTier | "SCHEDULE_DIGEST";
   title: string;
   body: string;
@@ -138,12 +169,18 @@ export interface TeamAlert {
   acknowledgedAt?: string;
   acknowledgedBy?: string;
   followUpFor?: string;
+  attempts?: number;
+  sweepKeys?: string[];
   lastAttemptAt?: string;
 }
 
 export type EmailStatus = "demo_outbox" | "provider_accepted" | "delivered" | "failed";
 
 export interface ApprovalRequest {
+  reservedAt?: number;
+  callId?: string;
+  decision?: "approve" | "deny";
+  decidedBy?: string;
   interactionId: string;
   sessionId: string;
   address: string;
@@ -179,7 +216,8 @@ export interface StoreState {
   approvalRequests?: ApprovalRequest[];
 }
 
-const DATA_DIR = path.resolve(process.env.SUPPORT_DATA_DIR || "data");
+const live = process.env.SUPPORT_DEMO_MODE === "0";
+const DATA_DIR = path.resolve(process.env.SUPPORT_DATA_DIR || "data", live ? "live" : ".");
 const STORE_PATH = path.join(DATA_DIR, "runtime-store.json");
 const AUDIT_PATH = path.join(DATA_DIR, "audit.jsonl");
 
@@ -364,12 +402,30 @@ function transaction<T>(write: boolean, fn: (db: DatabaseSync) => T): T {
         db.exec("CREATE TABLE records (collection TEXT, id TEXT, body TEXT, PRIMARY KEY(collection,id))");
         insertState(
           db,
-          fs.existsSync(STORE_PATH)
-            ? JSON.parse(fs.readFileSync(STORE_PATH, "utf8"))
-            : createInitialSeedState(),
+          live
+            ? { orders: [], cases: [], alerts: [], outbox: [], pendingActions: [] }
+            : fs.existsSync(STORE_PATH)
+              ? JSON.parse(fs.readFileSync(STORE_PATH, "utf8"))
+              : createInitialSeedState(),
         );
       }
       db.exec("COMMIT");
+    }
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='case_keys'").get()) {
+      db.exec("BEGIN IMMEDIATE");
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='case_keys'").get()) {
+        db.exec(
+          "CREATE TABLE case_keys (id TEXT, token TEXT, PRIMARY KEY(id,token)); CREATE INDEX by_token ON case_keys(token,id); CREATE TABLE case_counter(n INTEGER); INSERT INTO case_counter VALUES(1000)",
+        );
+        for (const row of db.prepare("SELECT body FROM records WHERE collection='cases'").all())
+          indexCase(db, JSON.parse(String(row.body)));
+      }
+      db.exec("COMMIT");
+    }
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='change_log'").get()) {
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS change_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT, id TEXT, digest TEXT, previous TEXT, at TEXT); CREATE INDEX IF NOT EXISTS recent_changes ON change_log(collection,seq)",
+      );
     }
     db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
     const result = fn(db);
@@ -391,14 +447,51 @@ function identity(k: Collection, item: object) {
   if (typeof id !== "string") throw new Error("Missing ID in " + k);
   return id;
 }
-function snapshot(db: DatabaseSync) {
+// Index event IDs even on closed cases for idempotency. Only active identities
+// are eligible for linking. Maintain the index in the same transaction as the row.
+function indexCase(db: DatabaseSync, c: SupportCase) {
+  db.prepare("DELETE FROM case_keys WHERE id=?").run(c.caseId);
+  const insert = db.prepare("INSERT OR IGNORE INTO case_keys VALUES(?,?)");
+  const number = Number(c.caseId.slice(5));
+  if (Number.isSafeInteger(number)) db.prepare("UPDATE case_counter SET n=max(n,?)").run(number);
+  if (isActive(c)) {
+    insert.run(c.caseId, "active");
+    if (c.customerEmail) insert.run(c.caseId, "email:" + c.customerEmail.trim().toLowerCase());
+  }
+  for (const m of c.messages) {
+    if (isActive(c) && m.channel === "webchat" && m.threadId) insert.run(c.caseId, "thread:" + m.threadId);
+    if (m.eventKey) insert.run(c.caseId, "event:" + m.eventKey);
+    if (isActive(c) && m.senderHandle)
+      insert.run(c.caseId, m.channel + ":" + m.senderHandle.toLowerCase().replace(/^@/, ""));
+  }
+}
+
+type Scope = { tokens?: string[]; caseId?: string; recentOrActive?: boolean };
+function snapshot(db: DatabaseSync, scope?: Scope) {
   const original = new Map<Collection, Map<string, string>>();
   const state = {} as StoreState;
   for (const k of Object.keys(keys) as Collection[]) {
     let list: object[] | undefined;
     const read = () => {
       if (!list) {
-        const rows = db.prepare("SELECT id,body FROM records WHERE collection=? ORDER BY rowid DESC").all(k);
+        const rows =
+          k === "cases" && scope?.recentOrActive
+            ? db
+                .prepare(
+                  "SELECT id,body FROM records WHERE collection='cases' AND (json_extract(body,'$.updatedAt')>=? OR id IN (SELECT id FROM case_keys WHERE token='active')) ORDER BY rowid DESC",
+                )
+                .all(new Date(Date.now() - 25 * 3600000).toISOString())
+            : k === "cases" && scope?.tokens
+              ? db
+                  .prepare(
+                    "SELECT id,body FROM records WHERE collection='cases' AND id IN (SELECT id FROM case_keys WHERE token IN (SELECT value FROM json_each(?))) ORDER BY rowid DESC",
+                  )
+                  .all(JSON.stringify(scope.tokens))
+              : k === "cases" && scope?.caseId
+                ? db
+                    .prepare("SELECT id,body FROM records WHERE collection='cases' AND id=?")
+                    .all(scope.caseId)
+                : db.prepare("SELECT id,body FROM records WHERE collection=? ORDER BY rowid DESC").all(k);
         original.set(k, new Map(rows.map((r) => [String(r.id), String(r.body)])));
         list = rows.map((r) => JSON.parse(String(r.body)));
       }
@@ -415,10 +508,29 @@ function snapshot(db: DatabaseSync) {
   }
   return { state, original };
 }
-export function updateStore<T>(operation: (state: StoreState) => T): T {
+export function updateStore<T>(
+  operation: (state: StoreState, nextCaseId: () => string) => T,
+  scope?: Scope,
+): T {
   return transaction(true, (db) => {
-    const { state, original } = snapshot(db);
-    const result = operation(state);
+    const { state, original } = snapshot(db, scope);
+    const result = operation(
+      state,
+      () => "CASE-" + db.prepare("UPDATE case_counter SET n=n+1 RETURNING n").get()!.n,
+    );
+    // Append a linked change receipt in the same transaction as every mutation.
+    const log = db.prepare("INSERT INTO change_log(collection,id,digest,previous,at) VALUES(?,?,?,?,?)");
+    let previous = String(
+      db.prepare("SELECT digest FROM change_log ORDER BY seq DESC LIMIT 1").get()?.digest ?? "",
+    );
+    const record = (collection: string, id: string, body: string) => {
+      const at = new Date().toISOString();
+      const digest = createHash("sha256")
+        .update(JSON.stringify([previous, collection, id, at, body]))
+        .digest("hex");
+      log.run(collection, id, digest, previous, at);
+      previous = digest;
+    };
     const save = db.prepare(
       "INSERT INTO records VALUES(?,?,?) ON CONFLICT(collection,id) DO UPDATE SET body=excluded.body",
     );
@@ -429,23 +541,38 @@ export function updateStore<T>(operation: (state: StoreState) => T): T {
         if (seen.has(id)) throw new Error("Duplicate record in " + k);
         seen.add(id);
         const body = JSON.stringify(item);
-        if (before.get(id) !== body) save.run(k, id, body);
+        if (before.get(id) !== body) {
+          save.run(k, id, body);
+          record(k, id, body);
+          if (k === "cases") indexCase(db, item as SupportCase);
+        }
         before.delete(id);
       }
-      for (const id of before.keys())
+      for (const id of before.keys()) {
         db.prepare("DELETE FROM records WHERE collection=? AND id=?").run(k, id);
+        record(k, id, "deleted");
+        if (k === "cases") db.prepare("DELETE FROM case_keys WHERE id=?").run(id);
+      }
     }
     return result;
   });
+}
+export function readStore<T>(read: (state: StoreState) => T, scope?: Scope): T {
+  return transaction(false, (db) => read(snapshot(db, scope).state));
 }
 export function loadStore(): StoreState {
   return transaction(false, (db) => ({ ...snapshot(db).state }));
 }
 export function resetStore(): StoreState {
   return transaction(true, (db) => {
+    if (live) throw new Error("Demo reset is disabled in live mode");
     const fresh = createInitialSeedState();
-    db.exec("DELETE FROM records");
+    db.exec("DELETE FROM records; DELETE FROM case_keys; UPDATE case_counter SET n=1000");
     insertState(db, fresh);
+    db.prepare(
+      "INSERT INTO change_log(collection,id,digest,previous,at) VALUES('reset','*',?,(SELECT digest FROM change_log ORDER BY seq DESC LIMIT 1),?)",
+    ).run(crypto.randomUUID(), new Date().toISOString());
+    for (const c of fresh.cases) indexCase(db, c);
     return fresh;
   });
 }
@@ -458,8 +585,8 @@ export function appendAuditLog(entry: Record<string, unknown>): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const line = JSON.stringify({ ts: new Date().toISOString(), ...entry });
     fs.appendFileSync(AUDIT_PATH, line + "\n", "utf-8");
-  } catch {
-    // Non-fatal audit failure
+  } catch (error) {
+    console.error("Audit export failed. Check data directory permissions and disk space.", error);
   }
 }
 
@@ -500,4 +627,73 @@ export function detectProductSpikes(cases: SupportCase[], windowHours = 24, thre
       ...entry,
       count: entry.caseIds.length,
     }));
+}
+
+// A revision and its rows are read in the same SQLite snapshot. The poller
+// downloads changed cases only. Closed history is requested separately.
+export function dashboardChanges(since: number, historyLimit: number) {
+  return transaction(false, (db) => {
+    const revision = Number(db.prepare("SELECT coalesce(max(seq),0) as rev FROM change_log").get()!.rev);
+    if (since === revision) return null;
+    const reset =
+      since < 0 ||
+      since > revision ||
+      !!db.prepare("SELECT 1 FROM change_log WHERE collection='reset' AND seq>? LIMIT 1").get(since);
+    const changed = reset
+      ? []
+      : db.prepare("SELECT DISTINCT collection,id FROM change_log WHERE seq>?").all(since);
+    const touched = (k: string) => reset || changed.some((row) => row.collection === k);
+    const recent = (k: string, keepOpen: string) => {
+      if (!touched(k)) return undefined;
+      return db
+        .prepare(
+          "SELECT body FROM records WHERE collection=? AND (" +
+            keepOpen +
+            " OR rowid IN (SELECT rowid FROM records WHERE collection=? ORDER BY rowid DESC LIMIT 100)) ORDER BY rowid DESC",
+        )
+        .all(k, k)
+        .map((r) => JSON.parse(String(r.body)));
+    };
+    const alerts = recent("alerts", "json_extract(body,'$.acknowledgedAt') IS NULL");
+    const outbox = recent("outbox", "json_extract(body,'$.status')='provider_accepted'");
+    const approvals = recent("approvalRequests", "json_extract(body,'$.outcome') IS NULL")?.map(
+      ({ address: _private, ...rest }) => rest,
+    );
+    const changes = changed.filter((r) => r.collection === "cases").map((r) => String(r.id));
+    const cases: SupportCase[] = reset
+      ? db
+          .prepare(
+            "SELECT body FROM records WHERE collection='cases' AND id IN (SELECT id FROM case_keys WHERE token='active')",
+          )
+          .all()
+          .map((r) => JSON.parse(String(r.body)))
+      : db
+          .prepare(
+            "SELECT body FROM records WHERE collection='cases' AND id IN (SELECT value FROM json_each(?))",
+          )
+          .all(JSON.stringify(changes))
+          .map((r) => JSON.parse(String(r.body)));
+    if (reset && historyLimit) {
+      const history = db
+        .prepare(
+          "SELECT body FROM records WHERE collection='cases' AND id NOT IN (SELECT id FROM case_keys WHERE token='active') ORDER BY rowid DESC LIMIT ?",
+        )
+        .all(historyLimit);
+      cases.push(...history.map((r) => JSON.parse(String(r.body))));
+    }
+    const archived =
+      Number(db.prepare("SELECT count(*) AS n FROM records WHERE collection='cases'").get()!.n) -
+      Number(db.prepare("SELECT count(*) AS n FROM case_keys WHERE token='active'").get()!.n);
+    const spikes = touched("cases")
+      ? detectProductSpikes(
+          db
+            .prepare(
+              "SELECT body FROM records WHERE collection='cases' AND json_extract(body,'$.updatedAt')>=?",
+            )
+            .all(new Date(Date.now() - 25 * 3600000).toISOString())
+            .map((r) => JSON.parse(String(r.body))),
+        )
+      : undefined;
+    return { revision, reset, cases, changes, archived, alerts, outbox, approvals, spikes };
+  });
 }

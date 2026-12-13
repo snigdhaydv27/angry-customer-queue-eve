@@ -13,7 +13,7 @@
     "info": "eve info",
     "eval": "eve eval",
     "eval:strict": "eve eval --strict",
-    "test": "npm run typecheck && npm run judge:verify",
+    "test": "npm run typecheck && npm run judge:verify && node scripts/judge-verify.mjs --local-demo",
     "test:gemini": "node scripts/judge-verify.mjs --gemini",
     "judge:verify": "node scripts/judge-verify.mjs",
     "demo:morning-queue": "node scripts/simulate-morning-queue.mjs",
@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.138",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^7.1.4",
     "eve": "^1.11.0",
     "nodemailer": "^6.10.0",
@@ -28,12 +29,12 @@
     "zod": "^4.1.8"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^24.19.5",
     "@types/nodemailer": "^6.4.17",
     "just-bash": "^3.6.4",
     "typescript": "^5.8.0"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.12.0"
   }
 }

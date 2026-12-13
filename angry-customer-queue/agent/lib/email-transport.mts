@@ -2,6 +2,7 @@ interface EmailInput {
   to: string;
   subject: string;
   body: string;
+  canSend?:()=>boolean;
   idempotencyKey?: string;
 }
 
@@ -12,16 +13,19 @@ export interface EmailReceipt {
   error?: string;
 }
 
-export async function sendEmail({ to, subject, body, idempotencyKey }: EmailInput): Promise<EmailReceipt> {
+export async function sendEmail({ to, subject, body, idempotencyKey, canSend }: EmailInput): Promise<EmailReceipt> {
   const demo: EmailReceipt = { deliveryMode: "local_outbox", status: "demo_outbox" };
+  const stale:EmailReceipt={...demo,status:"failed",error:"Cancelled before provider handoff because the case changed."};
+  if(canSend && !canSend())return stale;
   if (process.env.SUPPORT_DEMO_MODE === "1") return demo;
   if (!to.includes("@") || to.endsWith(".local")) return { ...demo, status:"failed", error:"No routable email recipient configured." };
   if (process.env.RESEND_API_KEY) {
     try {
       const { Resend } = await import("resend");
       const resend = new Resend(process.env.RESEND_API_KEY);
+      if(canSend && !canSend())return stale;
       const { data, error } = await resend.emails.send({
-        from: process.env.EMAIL_FROM || "Nandini Triage Agent <onboarding@resend.dev>",
+        from: process.env.EMAIL_FROM || "QueueGuard AI <onboarding@resend.dev>",
         to, subject, text: body,
       }, { idempotencyKey });
       if (error || !data?.id) {
@@ -44,6 +48,7 @@ export async function sendEmail({ to, subject, body, idempotencyKey }: EmailInpu
         connectionTimeout: 6000,
         socketTimeout: 8000,
       });
+      if(canSend && !canSend())return stale;
       const result = await transporter.sendMail({
         from: process.env.EMAIL_FROM || process.env.SMTP_USER,
         to, subject, text: body,

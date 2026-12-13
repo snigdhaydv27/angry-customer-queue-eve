@@ -59,7 +59,7 @@ globalThis.fetch = async () => {
   throw new Error("Fixture ERP outage");
 };
 const record = await lookup.execute({ orderId: c.orderId, customerEmail: c.customerEmail }, { messages: [] });
-assert.equal(record.verificationStatus, "UNAVAILABLE");
+assert.equal(record.verificationStatus, "BLOCKED");
 assert.equal(record.order, null);
 const input = {
   caseId: c.caseId,
@@ -74,21 +74,27 @@ assert.equal(loadStore().outbox.find((e) => e.emailId === failed.emailId).status
 updateStore((s) => {
   s.alerts[0].lastAttemptAt = new Date(Date.now() - 120000).toISOString();
 });
-globalThis.fetch = async () =>
-  Response.json({
-    result: {
-      content: [
-        {
-          text: JSON.stringify({
-            to: "test@example.com",
-            subject: "test",
-            body: "test",
-            receipt: { deliveryMode: "resend", status: "provider_accepted", providerMessageId: "fixture-id" },
-          }),
-        },
-      ],
-    },
-  });
+function mockMcp(output) {
+  return async (_, init) => {
+    const { id, method } = JSON.parse(init.body);
+    if (method === "notifications/initialized") return new Response(null, { status: 202 });
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: "2025-03-26",
+            capabilities: { tools: {} },
+            serverInfo: { name: "fixture", version: "1" },
+          }
+        : { content: [{ type: "text", text: JSON.stringify(output) }] };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  };
+}
+globalThis.fetch = mockMcp({
+  to: "test@example.com",
+  subject: "test",
+  body: "test",
+  receipt: { deliveryMode: "resend", status: "provider_accepted", providerMessageId: "fixture-id" },
+});
 const retried = await escalate(input);
 assert.equal(retried.alertId, failed.alertId);
 assert.equal(loadStore().alerts.length, 1);
@@ -182,6 +188,7 @@ updateStore(
 const retry = recordIntake("email", pathEvent, "delivery");
 assert.equal(retry.duplicate, false);
 assert.equal(retry.m.id, saved.m.id);
+await triage(separate.m);
 const separateId = separate.c.caseId;
 for (const [action, version, value] of [
   ["claim", 1],
@@ -200,9 +207,9 @@ const ig = recordIntake(
 assert.equal(
   changeCase(separateId, "Reviewer", { action: "merge", version: 3, value: ig.c.caseId, otherVersion: 1 })
     .status,
-  200,
+  409,
 );
-assert.equal(loadStore().cases.find((v) => v.caseId === separateId).messages.length, 2);
+assert.equal(loadStore().cases.find((v) => v.caseId === separateId).messages.length, 1);
 assert.equal(normalizeDefect("burnt_smell"), normalizeDefect("burning odor"));
 const claim = recordIntake(
   "email",
@@ -210,7 +217,7 @@ const claim = recordIntake(
   crypto.randomUUID(),
 );
 const mohit = loadStore().orders.find((o) => o.customerEmail === "mohit.jain@example.com");
-globalThis.fetch = async () => Response.json({ result: { content: [{ text: JSON.stringify(mohit) }] } });
+globalThis.fetch = mockMcp(mohit);
 assert.equal((await lookup.execute({}, ctx(claim.m))).verificationStatus, "CONFLICT_DETECTED");
 process.env.SUPPORT_OPERATOR_KEYS = JSON.stringify({ Support: "key-one", Finance: "key-two" });
 process.env.SUPPORT_OPERATOR_ROLES = JSON.stringify({ Finance: "finance" });
@@ -221,7 +228,346 @@ assert.ok(
   allowed("key-three", "intake") && !allowed("key-three", "finance") && !allowed("key-three", "read"),
 );
 assert.ok(allowed("key-two", "finance") && !allowed("key-one", "review") && !allowed("key-two", "admin"));
-const { pacedFetch } = await import("../agent/lib/request-budget.ts");
+const { inboundSchema } = await import("../agent/lib/intake.ts");
+const { languageOf, cancellationRequested } = await import("../agent/lib/signals.ts");
+const { computeDeterministicPriority: priority } = await import("../agent/lib/priority.ts");
+const { safePublicReply } = await import("../agent/tools/post_public_reply.ts");
+for (const phrase of [
+  "Flames are coming out of the oven",
+  "My geyser is leaking boiling water",
+  "I smell LPG near the stove",
+  "The remote battery is swollen and the buttons don't work",
+  "No smoke, only flames",
+  "gave me a shock when I touched the tap",
+  "geyser blast ho gaya",
+  "geyser is shocking my kids",
+  "gas smell",
+  "short circuit, MCB tripping",
+  "geyser pe se dhuan nikal raha hai",
+  "remote dead, my kid got a shock last week",
+  "It doesn't spark but the socket is smoking",
+  "chhoone par jhatka laga",
+])
+  assert.equal(intakeSignals(phrase).safety, true, phrase);
+for (const phrase of ["it doesn't spark", "your prices are on fire", "I don't see any smoke"])
+  assert.equal(intakeSignals(phrase).safety, false, phrase);
+assert.equal(intakeSignals("Late order", "Advocate Ramesh").legal, false);
+const mixed = intake("I'll consult my advocate. Geyser is sparking", { threadId: "mixed" });
+assert.ok(mixed.m.customerReply && !mixed.c.legalHold);
+assert.equal((await triage(mixed.m, { physicalSafety: "possible" })).priorityTier, "P0_SAFETY");
+assert.equal(loadStore().cases.find((v) => v.caseId === mixed.c.caseId).subScore, 1000);
+assert.equal(
+  changeCase(
+    mixed.c.caseId,
+    "Reviewer",
+    { action: "dismiss", value: "Confirmed metaphor", version: 1, messageId: mixed.m.id },
+    true,
+  ).status,
+  200,
+);
+assert.equal(loadStore().cases.find((v) => v.caseId === mixed.c.caseId).priorityTier, "P2_STANDARD");
+const publicHazard = recordIntake("x", { text: "Gas smell", senderHandle: "@buyer" }, crypto.randomUUID());
+assert.ok(
+  publicHazard.m.safetyDraft && safePublicReply(publicHazard.m.safetyDraft) && !publicHazard.m.customerReply,
+);
+for (const bad of [
+  "DM about refund",
+  "DM us #123",
+  "DM us ₹20",
+  "DM our technician",
+  "DM us, our fault",
+  "DM" + "x".repeat(300),
+])
+  assert.equal(safePublicReply(bad), false);
+assert.equal(inboundSchema.safeParse({ text: "ok", senderName: "Eve\nchannel: x" }).success, false);
+assert.equal(languageOf("Remote", "Hindi (Romanized)"), "hinglish");
+assert.equal(languageOf("remote kaam nahi kar raha", "other"), "hinglish");
+assert.equal(cancellationRequested("Do not cancel"), false);
+assert.equal(cancellationRequested("Order cancelled on the 3rd."), false);
+const { financialIntent, simpleRemote } = await import("../agent/lib/signals.ts");
+assert.equal(simpleRemote("My remote battery is swollen and the buttons don't work"), false);
+assert.equal(intakeSignals("I am shocked by your service").safety, false);
+assert.equal(intakeSignals("There's no legal notice, but the heater is smoking").legal, false);
+assert.ok(intakeSignals("The technician asked for ₹500 extra for fitting").fraud);
+assert.ok(intakeSignals("The installer replaced my part with a used one").fraud);
+for (const text of [
+  "How do I check the cancellation policy?",
+  "My cancellation was rejected",
+  "Where is my refund?",
+  "I already received my refund",
+  "Refund status?",
+  "Can I cancel without a refund?",
+  "Don't cancel it, just tell me the refund policy.",
+]) {
+  const intent = financialIntent(text);
+  assert.ok(!intent.cancel && !intent.refund, text);
+}
+assert.deepEqual(
+  [financialIntent("Cancel without a refund").cancel, financialIntent("Cancel without a refund").refund],
+  [true, false],
+);
+const anonymous = (text) =>
+  recordIntake("webchat", { threadId: "unique-anonymous", text }, crypto.randomUUID());
+assert.equal(anonymous("Remote problem").c.caseId, anonymous("Any suggestions?").c.caseId);
+const pair = intake("heater sparking", { threadId: "two" });
+const another = intake("also smoke", { threadId: "two" });
+await triage(pair.m);
+await triage(another.m);
+assert.equal(
+  changeCase(
+    pair.c.caseId,
+    "Reviewer",
+    { action: "dismiss", messageId: another.m.id, value: "Second report corrected", version: 2 },
+    true,
+  ).status,
+  200,
+);
+assert.equal(loadStore().cases.find((v) => v.caseId === pair.c.caseId).priorityTier, "P0_SAFETY");
+assert.equal(
+  changeCase(pair.c.caseId, "Other", { action: "transfer", value: "Other", version: 3 }).status,
+  409,
+);
+assert.equal(
+  changeCase(pair.c.caseId, "Other", { action: "resolve", value: "Closed", version: 3 }).status,
+  409,
+);
+const firstOrder = intake("Update my order", { threadId: "pure-cancel" });
+await triage(firstOrder.m);
+const cancel = intake("Cancel it", { threadId: "pure-cancel" });
+const flipped = await triage(cancel.m);
+assert.equal(flipped.activeIntent, "cancel_order");
+assert.ok(flipped.guardrailsApplied.includes("STALE_DRAFT_INVALIDATED"));
+const base = {
+  channel: "instagram",
+  messageCount: 1,
+  dimensions: {
+    physicalSafety: "none",
+    legalRegulatory: "none",
+    staffFraudMisconduct: "none",
+    publicPrRisk: "viral",
+    financialOrStateConflict: false,
+    simpleSelfService: false,
+    suspectedQueueGaming: true,
+  },
+};
+assert.equal(priority(base).priorityTier, "P2_STANDARD");
+assert.equal(priority({ ...base, followers: 12000 }).priorityTier, "P1_PR_VIRAL");
+assert.ok(
+  priority({ ...base, dimensions: { ...base.dimensions, physicalSafety: "possible" } }).subScore >
+    priority({ ...base, dimensions: { ...base.dimensions, legalRegulatory: "formal_notice" } }).subScore,
+);
+const fake = recordIntake(
+  "x",
+  { senderHandle: "fake", followers: 10000000, likes: 5000, text: "Unhappy" },
+  crypto.randomUUID(),
+);
+assert.equal((await triage(fake.m, { publicPrRisk: "viral" })).priorityTier, "P2_STANDARD");
+const sameBuyer = { senderEmail: " New@example.com ", threadId: undefined };
+const hot = intake("Geyser is sparking", sameBuyer);
+assert.notEqual(hot.c.caseId, intake("Geyser delivery is late", sameBuyer).c.caseId);
+const request = (origin, content) =>
+  new Request("http://localhost/inbound/reset", {
+    method: "POST",
+    headers: {
+      origin,
+      "x-support-operator": "key-one",
+      "content-type": content,
+    },
+  });
+assert.equal(
+  authorized(request("http://elsewhere.invalid", "application/json"), "127.0.0.1", "intake"),
+  false,
+);
+assert.equal(authorized(request("http://localhost", "text/plain"), "127.0.0.1", "intake"), false);
+delete process.env.SUPPORT_OPERATOR_KEYS;
+delete process.env.SUPPORT_ADAPTER_KEY;
+delete process.env.SUPPORT_OPERATOR_KEY;
+assert.equal(authorized(request("http://localhost", "application/json"), "127.0.0.1", "admin"), false);
+process.env.SUPPORT_OPERATOR_KEY = "key-one";
+assert.equal(allowed("key-one", "finance"), false);
+assert.equal(allowed("key-one", "admin"), false);
+console.log(
+  "PASS · Hazard variants, public privacy, cancellation, language, identity, reach and authorization.",
+);
+const financeCase = recordIntake(
+  "email",
+  { text: "Cancel my order and refund me", senderEmail: c.customerEmail, orderId: c.orderId },
+  crypto.randomUUID(),
+);
+const financeCtx = {
+  ...ctx(financeCase.m),
+  session: { id: "finance-session" },
+  callId: "finance-call",
+  toolName: "process_refund_or_cancel",
+};
+const originalOrder = loadStore().orders.find((o) => o.orderId === c.orderId);
+updateStore((s) => {
+  const record = s.cases.find((v) => v.caseId === financeCase.c.caseId);
+  const message = record.messages.at(-1);
+  message.classified = true;
+  message.verification = { status: "VERIFIED_MATCH", orderId: c.orderId, summary: "Matched" };
+  record.activeIntent = "cancel_refund";
+  record.owner = "Finance";
+  s.approvalRequests.push({
+    interactionId: "finance",
+    sessionId: financeCtx.session.id,
+    callId: financeCtx.callId,
+    tool: financeCtx.toolName,
+    decision: "approve",
+    decidedBy: "Finance",
+    caseId: record.caseId,
+    caseVersion: record.version,
+  });
+});
+const money = {
+  caseId: financeCase.c.caseId,
+  caseVersion: financeCase.c.version,
+  orderId: c.orderId,
+  actionType: "cancel_and_refund",
+  amountInr: originalOrder.amountInr,
+  justification: "Customer request",
+};
+assert.match((await refund.execute(money, financeCtx)).reason, /independent/i);
+updateStore((s) => {
+  s.cases.find((v) => v.caseId === money.caseId).owner = "Support";
+});
+assert.equal((await refund.execute(money, financeCtx)).status, "approved_demo");
+assert.deepEqual(
+  loadStore().orders.find((o) => o.orderId === c.orderId),
+  originalOrder,
+);
+assert.match((await refund.execute(money, financeCtx)).reason, /already exists/i);
+console.log("PASS · Independent finance review, duplicate decision protection and unchanged order evidence.");
+const { listWork, dispatchWork, importOrder } = await import("../agent/lib/bridge.ts");
+const adapterUrl = "http://localhost/dispatch";
+const adapterHeaders = { authorization: "Bearer test-local-bridge" };
+const work = (operation) =>
+  new Request(adapterUrl, {
+    method: "POST",
+    headers: adapterHeaders,
+    body: JSON.stringify({ operation, reference: "fixture-ref" }),
+  });
+assert.equal(listWork(new Request(adapterUrl, { headers: adapterHeaders })).status, 403);
+process.env.SUPPORT_DEMO_MODE = "0";
+process.env.SUPPORT_DISPATCH_KEY = "test-local-bridge";
+const id = updateStore((s) => {
+  const a = s.pendingActions[0];
+  a.external = { state: "ready" };
+  return a.actionId;
+});
+assert.equal(listWork(new Request(adapterUrl)).status, 403);
+assert.deepEqual(await listWork(new Request(adapterUrl, { headers: adapterHeaders })).json(), []);
+process.env.SUPPORT_RECORDS_KEY = "fixture-records";
+const snapshot = {
+  ...originalOrder,
+  recordVersion: 1,
+  refund: originalOrder.refund ?? {
+    status: "none",
+    amountInr: 0,
+    processedDate: null,
+    utr: null,
+    method: null,
+    note: "",
+  },
+};
+const submit = () =>
+  importOrder(
+    new Request(adapterUrl, {
+      method: "POST",
+      headers: { authorization: "Bearer fixture-records" },
+      body: JSON.stringify(snapshot),
+    }),
+  );
+assert.equal((await submit()).status, 204);
+assert.equal((await submit()).status, 409);
+updateStore((s) => {
+  const a = s.pendingActions[0];
+  assert.equal(a.status, "superseded");
+  a.status = "approved";
+  a.recordVersion = 1;
+});
+assert.deepEqual(await listWork(new Request(adapterUrl, { headers: adapterHeaders })).json(), [id]);
+assert.equal((await (await dispatchWork(work("claim"), id)).json()).type, "finance_review_only");
+assert.equal((await dispatchWork(work("claim"), id)).status, 409);
+assert.equal((await dispatchWork(work("completed"), id)).status, 200);
+assert.equal((await dispatchWork(work("completed"), id)).status, 200);
+process.env.SUPPORT_DEMO_MODE = "1";
+delete process.env.SUPPORT_DISPATCH_KEY;
+console.log("PASS · Adapter authentication, single claim and idempotent completion.");
+const { pacedFetch, modelLane } = await import("../agent/lib/request-budget.ts");
+const started = [];
+process.env.SUPPORT_MODEL_RPM = "600";
+globalThis.fetch = async (url) => {
+  started.push(url);
+  return Response.json({});
+};
+const ticket = (lane) => modelLane.run(lane, () => pacedFetch("https://fixture.invalid/" + lane));
+await ticket("routine");
+await Promise.all([ticket("routine"), ticket("review"), ticket("urgent")]);
+assert.deepEqual(
+  started.map((x) => x.split("/").at(-1)),
+  ["routine", "urgent", "review", "routine"],
+);
+const { readStore } = await import("../agent/lib/store.ts");
+for (let i = 0; i < 40; i++)
+  recordIntake(
+    "email",
+    { text: "Where is my order?", senderEmail: "buyer" + i + "@example.com" },
+    "load-" + i,
+  );
+const lateHazard = recordIntake("webchat", { text: "Geyser blast ho gaya" }, "load-hazard");
+assert.ok(lateHazard.m.customerReply && lateHazard.c.tierRank === 0);
+assert.equal(
+  readStore((s) => s.cases.length, { tokens: ["event:" + lateHazard.m.eventKey] }),
+  1,
+);
+const { default: sweep } = await import("../agent/schedules/sla-sweep.ts");
+const age = new Date(Date.now() - 3 * 3600000).toISOString();
+const [breach, owned, answered, recent] = [0, 1, 2, 3].map(
+  (i) =>
+    recordIntake(
+      "email",
+      { text: "Where is my order?", senderEmail: "buyer" + i + "@example.com" },
+      "load-" + i,
+    ).c.caseId,
+);
+updateStore((s) => {
+  for (const c of s.cases.filter((v) => [breach, owned, answered, recent].includes(v.caseId))) {
+    c.createdAt = age;
+    if (c.caseId !== recent) c.messages.at(-1).receivedAt = age;
+    if (c.caseId === owned) c.owner = "Reviewer";
+    if (c.caseId === answered) c.messages.at(-1).deliveredAt = age;
+  }
+});
+await sweep.run();
+await sweep.run();
+const sweeps = loadStore().alerts.filter((a) => a.sweepKeys);
+assert.equal(sweeps.length, 1);
+assert.ok(sweeps[0].body.includes(breach));
+assert.ok(sweeps[0].body.includes(owned));
+for (const id of [answered, recent]) assert.ok(!sweeps[0].body.includes(id));
+console.log("PASS · Model priority lanes, forty-message backlog, indexed replay and SLA deduplication.");
+const { default: ackSweep } = await import("../agent/schedules/p0-acknowledgement.ts");
+const misconduct = intake("The technician asked for extra cash for installation", {
+  threadId: "fraud-follow-up",
+});
+await ackSweep.run();
+const specialist = loadStore().alerts.find(
+  (a) => a.incidentId === misconduct.m.id && a.targetChannel === "#fraud-ops",
+);
+assert.ok(specialist);
+updateStore((s) => {
+  s.alerts.find((a) => a.alertId === specialist.alertId).createdAt = age;
+});
+await ackSweep.run();
+await ackSweep.run();
+assert.equal(
+  loadStore().alerts.filter(
+    (a) => a.followUpFor === specialist.alertId && a.targetChannel === "#duty-manager",
+  ).length,
+  1,
+);
+console.log("PASS - Unacknowledged fraud alert reaches duty manager once.");
 let calls = 0;
 globalThis.fetch = async () => {
   calls++;

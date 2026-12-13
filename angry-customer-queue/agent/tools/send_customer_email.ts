@@ -1,8 +1,8 @@
 import { currentAction } from "../lib/intake";
 import { defineTool } from "eve/tools";
-import { operatorApproval } from "../lib/operator";
+import { operatorApproval, approver } from "../lib/operator";
 import { z } from "zod";
-import { appendAuditLog, loadStore, updateStore } from "../lib/store";
+import { appendAuditLog, readStore, loadStore, updateStore } from "../lib/store";
 import { dispatchEmail } from "../lib/mailer";
 
 export default defineTool({
@@ -38,7 +38,55 @@ export default defineTool({
       return { sent: false, reason: "Recipient must match the customer on this case." };
     }
     if (!currentAction(c, ctx)) return { sent: false, reason: "Superseded event or closed case." };
+    const decidedBy = approver(store, ctx);
+    if (!decidedBy) return { sent: false, reason: "Missing authorized decision." };
+    const messageId = c.messages.at(-1)!.id;
+    const actionId = "EMAIL-" + messageId;
+    // The committed reservation is the dispatch boundary. Revalidate at provider handoff too.
+    const reserved = updateStore(
+      (state) => {
+        const current = state.cases[0];
+        if (
+          !current ||
+          current.version !== caseVersion ||
+          !currentAction(current, ctx) ||
+          state.pendingActions.some((a) => a.actionId === actionId && a.status !== "superseded")
+        )
+          return false;
+        const action = {
+          actionId,
+          caseId,
+          caseVersion,
+          type: "customer_email" as const,
+          channel: "email" as const,
+          target: toEmail,
+          draftContent: "Subject: " + subject + "\n\n" + body,
+          status: "pending_approval" as const,
+          createdAt: new Date().toISOString(),
+          decidedAt: new Date().toISOString(),
+          decidedBy,
+        };
+        state.pendingActions = state.pendingActions.filter((a) => a.actionId !== actionId);
+        state.pendingActions.unshift(action);
+        return true;
+      },
+      { caseId },
+    );
+    if (!reserved) return { sent: false, reason: "Changed case or duplicate dispatch." };
     const sentRecord = await dispatchEmail({
+      canSend: () =>
+        readStore(
+          (s) => {
+            const latest = s.cases[0];
+            return (
+              !!latest &&
+              latest.version === caseVersion &&
+              currentAction(latest, ctx) &&
+              latest.messages.at(-1)?.id === messageId
+            );
+          },
+          { caseId },
+        ),
       to: toEmail,
       subject,
       body,
@@ -50,19 +98,11 @@ export default defineTool({
     });
 
     updateStore((updatedStore) => {
-      updatedStore.pendingActions.unshift({
-        actionId: `EMAIL-${Date.now()}`,
-        caseId,
-        caseVersion,
-        type: "customer_email",
-        channel: "email",
-        target: toEmail,
-        draftContent: `Subject: ${subject}\n\n${body}`,
-        status: "approved",
-        createdAt: new Date().toISOString(),
-        decidedAt: new Date().toISOString(),
-        decidedBy: "Human Approver (HITL)",
-      });
+      const action = updatedStore.pendingActions.find((a) => a.actionId === actionId);
+      if (action) {
+        action.status = sentRecord.status === "failed" ? "superseded" : "approved";
+        if (sentRecord.error) action.staleReason = sentRecord.error;
+      }
     });
 
     appendAuditLog({

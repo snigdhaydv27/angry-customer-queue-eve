@@ -28,6 +28,7 @@ export function computeDeterministicPriority(params: {
   channel: ChannelType;
   followers?: number;
   likes?: number;
+  corroboratedPublicRisk?: boolean;
   messageCount: number;
   recordConflict: boolean;
   intentFlippedToCancel: boolean;
@@ -58,6 +59,18 @@ export function computeDeterministicPriority(params: {
     };
   }
 
+  // Possible safety risk (elevated to Tier 0 for fast human verification)
+  if (dimensions.physicalSafety === "possible") {
+    guardrails.push("POSSIBLE_SAFETY_ESCALATION");
+    return {
+      priorityTier: "P0_SAFETY",
+      tierRank: 0,
+      subScore: 975,
+      legalHold,
+      guardrailsApplied: guardrails,
+    };
+  }
+
   // Tier 0B: Formal Legal Notice (HARD SILENCE)
   if (legalHold) {
     return {
@@ -65,18 +78,6 @@ export function computeDeterministicPriority(params: {
       tierRank: 0,
       subScore: 950,
       legalHold: true,
-      guardrailsApplied: guardrails,
-    };
-  }
-
-  // Possible safety risk (elevated to Tier 0 for fast human verification)
-  if (dimensions.physicalSafety === "possible") {
-    guardrails.push("POSSIBLE_SAFETY_ESCALATION");
-    return {
-      priorityTier: "P0_SAFETY",
-      tierRank: 0,
-      subScore: 800,
-      legalHold: false,
       guardrailsApplied: guardrails,
     };
   }
@@ -95,37 +96,21 @@ export function computeDeterministicPriority(params: {
     };
   }
 
-  if (
-    dimensions.suspectedQueueGaming &&
-    !recordConflict &&
-    !intentFlippedToCancel &&
-    !dimensions.financialOrStateConflict
-  ) {
-    guardrails.push("QUEUE_GAMING_DAMPENED", "HUMAN_REVIEW_REQUIRED");
-    return {
-      priorityTier: "P2_STANDARD",
-      tierRank: 2,
-      subScore: 55,
-      legalHold: false,
-      guardrailsApplied: guardrails,
-    };
-  }
+  if (dimensions.suspectedQueueGaming) guardrails.push("HUMAN_REVIEW_REQUIRED");
 
   // Tier 1B: Viral / High-Reach Public PR Risk (Popularity scaled logarithmically inside Tier 1)
   const isPublic = channel === "x" || channel === "instagram";
-  if (
-    isPublic &&
-    (dimensions.publicPrRisk === "high" ||
-      dimensions.publicPrRisk === "viral" ||
-      followers >= 5000 ||
-      likes >= 200)
-  ) {
-    const prScore = Math.round(Math.log10(followers + 1) * 15 + Math.min(likes, 5000) * 0.1);
+  // Only verified metrics enter this function. Scale continuously up to the PR threshold.
+  const reach = Math.max(followers / 5000, likes / 200);
+  const risk = params.corroboratedPublicRisk && ["high", "viral"].includes(dimensions.publicPrRisk);
+  const prScore = Math.min(140, Math.round(75 * Math.log2(1 + reach))) + (risk ? 50 : 0);
+  // A reach figure alone cannot promote a case at the old 5,000-person cliff.
+  if (isPublic && (prScore >= 120 || (risk && dimensions.publicPrRisk === "viral"))) {
     guardrails.push("HITL_APPROVAL_REQUIRED", "PUBLIC_MOVE_TO_DM", "TONE_CALIBRATED_BELOW_SAFETY");
     return {
       priorityTier: "P1_PR_VIRAL",
       tierRank: 1,
-      subScore: 700 + prScore,
+      subScore: 600 + prScore,
       legalHold: false,
       guardrailsApplied: guardrails,
     };
@@ -145,8 +130,8 @@ export function computeDeterministicPriority(params: {
     };
   }
 
-  // Tier 3: Simple Self-Service Fix (Auto-resolvable with human override)
-  if (dimensions.simpleSelfService && !isPublic) {
+  // Tier 3: Simple Self-Service Fix (Guidance only)
+  if (dimensions.simpleSelfService && !dimensions.suspectedQueueGaming && !isPublic) {
     guardrails.push("AUTO_SELF_SERVICE_ELIGIBLE", "HUMAN_OVERRIDE_AVAILABLE");
     return {
       priorityTier: "P3_SIMPLE_FIX",
@@ -162,7 +147,7 @@ export function computeDeterministicPriority(params: {
   return {
     priorityTier: "P2_STANDARD",
     tierRank: 2,
-    subScore: 300 + messageCount * 30,
+    subScore: isPublic ? 400 + prScore * 2 : 300 + Math.min(messageCount, 9) * 30,
     legalHold: false,
     guardrailsApplied: guardrails,
   };

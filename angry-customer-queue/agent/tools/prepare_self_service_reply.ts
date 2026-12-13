@@ -19,6 +19,9 @@ export default defineTool({
       if (
         !event ||
         !event.m.classified ||
+        event.c.status === "closed" ||
+        event.c.orderingConflict ||
+        event.m.intakeStatus === "Human reviewed" ||
         event.c.messages.some((m) => m.eventKey && !m.classified) ||
         event.c.legalHold ||
         event.c.priorityTier !== "P3_SIMPLE_FIX" ||

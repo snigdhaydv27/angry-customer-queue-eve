@@ -1,6 +1,6 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { loadStore } from "../lib/store";
+import { readStore, loadStore } from "../lib/store";
 import { eventKeyFromTurn, findEvent, alertUrgentCase } from "../lib/intake";
 import { escalate } from "../lib/escalations";
 
@@ -31,7 +31,9 @@ export default defineTool({
     sendEmailNotification: z.boolean().optional().default(true),
   }),
   async execute({ caseId, targetChannel, priorityTier, title, body, sendEmailNotification }, ctx) {
-    const event = findEvent(loadStore(), eventKeyFromTurn(ctx));
+    const event = readStore((s) => findEvent(s, eventKeyFromTurn(ctx)), {
+      tokens: ["event:" + eventKeyFromTurn(ctx)],
+    });
     if (!event || event.c.caseId !== caseId || event.c.status === "closed")
       return { ok: false, reason: "Current event required." };
     if (targetChannel !== "#nandini-triage") {

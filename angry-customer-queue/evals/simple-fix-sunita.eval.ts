@@ -8,7 +8,10 @@ export default defineEval({
     const run = crypto.randomUUID();
     const headers = {
       "content-type": "application/json",
-      "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+      "x-support-operator":
+        process.env.SUPPORT_OPERATOR_KEY ||
+        Object.values<string>(JSON.parse(process.env.SUPPORT_OPERATOR_KEYS || "{}"))[0] ||
+        "",
     };
     async function submit(channel: string, body: object) {
       const res = await t.target.fetch("/eve/v1/inbound/" + channel + "?wait=1", {

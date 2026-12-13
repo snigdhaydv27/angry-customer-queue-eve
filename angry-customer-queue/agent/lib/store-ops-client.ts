@@ -1,19 +1,27 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
 export const storeOpsUrl = process.env.STORE_OPS_MCP_URL || "http://127.0.0.1:3100/mcp";
 
 export async function callStoreOps<T>(name: string, args: Record<string, unknown>): Promise<T> {
-  const response = await fetch(storeOpsUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-    signal: AbortSignal.timeout(name === "send_internal_escalation" ? 12_000 : 1800),
-    redirect: "error",
+  const client = new Client({ name: "support-tools", version: "1.0.0" });
+  const signal = AbortSignal.timeout(name === "send_internal_escalation" ? 12_000 : 3500);
+  const transport = new StreamableHTTPClientTransport(new URL(storeOpsUrl), {
+    requestInit: {headers:{Authorization:"Bearer "+(process.env.STORE_OPS_KEY ?? "")}},
+    fetch: (url, init) =>
+      fetch(url, {
+        ...init,
+        redirect: "error",
+        signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+      }),
   });
-  if (!response.ok) throw new Error("Store Ops MCP is unavailable.");
-  const rpc = await response.json();
-  if (rpc.error || rpc.result?.isError || typeof rpc.result?.content?.[0]?.text !== "string") {
-    throw new Error("Store Ops MCP returned a tool error.");
+  try {
+    await client.connect(transport);
+    const result = await client.callTool({ name, arguments: args }, undefined, { signal });
+    const first = Array.isArray(result.content) && result.content[0];
+    if (result.isError || first?.type !== "text") throw Error("Store Ops tool error");
+    return JSON.parse(first.text) as T;
+  } finally {
+    await client.close();
   }
-  const output = JSON.parse(rpc.result.content[0].text);
-  if (output?.error && !output?.status) throw new Error("Store Ops MCP returned a tool error.");
-  return output as T;
 }

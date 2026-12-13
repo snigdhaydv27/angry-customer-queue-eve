@@ -1,5 +1,5 @@
-import {existsSync} from "node:fs";
-if(existsSync(".env.local"))process.loadEnvFile(".env.local");
+import { existsSync } from "node:fs";
+if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 const BASE_URL = process.env.EVE_BASE_URL || "http://localhost:2000";
 
 const MORNING_QUEUE = [
@@ -67,7 +67,11 @@ async function main() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+        "x-support-operator":
+          process.env.SUPPORT_ADAPTER_KEY ||
+          process.env.SUPPORT_OPERATOR_KEY ||
+          Object.values(JSON.parse(process.env.SUPPORT_OPERATOR_KEYS || "{}"))[0] ||
+          "",
         "idempotency-key": crypto.randomUUID(),
       },
       body: JSON.stringify(item),
@@ -79,7 +83,7 @@ async function main() {
     );
     await new Promise((r) => setTimeout(r, 1200));
   }
-  console.log(`\n✅ Done! Open Nandini's Control Room: ${BASE_URL}/eve/v1/inbound/dashboard`);
+  console.log(`\n✅ Done! Open QueueGuard AI | Support Control Room: ${BASE_URL}/eve/v1/inbound/dashboard`);
 }
 
 main().catch((err) => {

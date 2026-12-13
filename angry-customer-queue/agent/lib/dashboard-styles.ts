@@ -30,6 +30,12 @@ nav i,h3 span,.counter{margin-left:auto;font:600 11px "Segoe UI",sans-serif;back
 [aria-current=page] i{background:white}
 footer{border-top:1px solid var(--line);margin-top:10px;padding:18px 9px}
 main,.page,#casesPanel,.list,#conversationScroll,#queueList,.view.card,.desk{flex:1;min-height:0;min-width:0}
+.crumb{font-size:12px;line-height:1.45}
+.crumb strong{color:#252942;font-size:14px}
+.crumb strong span,header #crumb{display:none}
+@media(max-width:950px){.crumb strong span{display:inline}}
+@media(max-width:740px){header #crumb{display:block}header #crumb::before{content:"QueueGuard AI";display:block;font-size:11px;color:#5735cd}}
+@media(max-height:600px){.crumb>div{display:none}}
 header{background:white;border-bottom:1px solid var(--line);padding:0 24px;height:62px;flex:none;font-size:13px}
 .crumb,.sub,.meta,time,.channel,.empty,.snippet,.tags{color:var(--muted)}
 #live{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px}
@@ -132,6 +138,12 @@ pre{white-space:pre-wrap;font:inherit}
 #statusBar,#successToast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:12px 18px;border-radius:12px;z-index:8;pointer-events:none;max-width:90vw}
 #successToast{background:#126149}
 dialog{width:min(540px,95vw);border:0;border-radius:18px;padding:0;color:inherit}
+#mergeForm{padding:24px;display:grid;gap:12px;font-size:14px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+#mergeForm label{font-weight:600}
+#mergeReference input{width:100%;margin-top:6px}
+#mergeForm p:empty{display:none}
+.merge-actions{display:flex;gap:10px;justify-content:flex-end}
+#mergeSubmit:disabled{opacity:.5;cursor:not-allowed}
 dialog::backdrop{background:#15153266;backdrop-filter:blur(3px)}
 .close{position:absolute;right:14px;top:10px;font-size:22px;border:none;padding:3px 10px}
 .row,.preset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}

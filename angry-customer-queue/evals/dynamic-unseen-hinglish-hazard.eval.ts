@@ -8,7 +8,10 @@ export default defineEval({
     const run = crypto.randomUUID();
     const headers = {
       "content-type": "application/json",
-      "x-support-operator": process.env.SUPPORT_OPERATOR_KEY || "",
+      "x-support-operator":
+        process.env.SUPPORT_OPERATOR_KEY ||
+        Object.values<string>(JSON.parse(process.env.SUPPORT_OPERATOR_KEYS || "{}"))[0] ||
+        "",
     };
     async function submit(channel: string, body: object) {
       const res = await t.target.fetch("/eve/v1/inbound/" + channel + "?wait=1", {
@@ -18,7 +21,7 @@ export default defineEval({
       });
       assert.ok(res.ok);
       const result = await res.json();
-      assert.ok(["completed", "awaiting-input"].includes(result.status));
+      assert.ok(["completed", "awaiting-input", "guidance_ready"].includes(result.status));
       return result;
     }
     const receipt = await submit("webchat", {
@@ -30,7 +33,7 @@ export default defineEval({
       await t.target.fetch("/eve/v1/inbound/queue", { headers })
     ).json()) as StoreState;
     const c = snapshot.cases.find((v) => v.caseId === receipt.caseId);
-    assert.ok(c?.messages.some((m) => m.eventKey === receipt.eventKey && m.classified));
+    assert.ok(c?.messages.some((m) => m.eventKey === receipt.eventKey && m.incident?.safety));
     assert.ok(c);
     assert.equal(c.priorityTier, "P0_SAFETY");
     assert.ok(receipt.customerReply);

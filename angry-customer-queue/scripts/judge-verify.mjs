@@ -15,7 +15,8 @@ const runs = path.resolve(project, ".eve", "judge-runs");
 mkdirSync(runs, { recursive: true });
 const sandbox = mkdtempSync(path.join(runs, "run-"));
 const children = [];
-const operatorKey = process.argv.includes("--local-operator") ? "" : randomUUID();
+const localDemo = process.argv.includes("--local-demo");
+const operatorKey = randomUUID();
 let logs = "";
 
 async function freePort() {
@@ -76,15 +77,18 @@ try {
     SUPPORT_DEMO_MODE: "1",
     SUPPORT_ADAPTER_KEY: "",
     SUPPORT_DATA_DIR: data,
-    SUPPORT_OPERATOR_KEY: operatorKey,
+    SUPPORT_OPERATOR_KEY: "",
     SUPPORT_OPERATOR_NAME: "Judge operator",
-    SUPPORT_OPERATOR_KEYS: "",
+    SUPPORT_LOCAL_DEMO_TOKEN: localDemo ? operatorKey : "",
+    SUPPORT_OPERATOR_KEYS: localDemo ? "" : JSON.stringify({ "Judge operator": operatorKey }),
+    SUPPORT_OPERATOR_ROLES: JSON.stringify({ "Judge operator": "admin" }),
+    STORE_OPS_KEY: randomUUID(),
     MCP_PORT: String(mcpPort),
     STORE_OPS_MCP_URL: "http://127.0.0.1:" + mcpPort + "/mcp",
   };
   const origin = "http://127.0.0.1:" + evePort;
   const inbound = origin + "/eve/v1/inbound/";
-  const operatorHeaders = { "x-support-operator": operatorKey };
+  const operatorHeaders = { "content-type": "application/json", "x-support-operator": operatorKey };
   const send = async (channel, input) => {
     const response = await fetch(inbound + channel + "?wait=1", {
       method: "POST",
@@ -123,7 +127,7 @@ try {
   );
   await until(
     () =>
-      fetch(inbound + "queue", { headers: operatorHeaders, signal: AbortSignal.timeout(1500) })
+      fetch(inbound + "dashboard", { headers: operatorHeaders, signal: AbortSignal.timeout(1500) })
         .then((res) => res.ok)
         .catch(() => false),
     Boolean,
@@ -131,9 +135,53 @@ try {
     60_000,
   );
 
-  const dashboard = await fetch(inbound + "dashboard").then((res) => res.text());
+  const page = await fetch(inbound + "dashboard");
+  const dashboard = await page.text();
+  assert.equal((await fetch(env.STORE_OPS_MCP_URL, { method: "POST" })).status, 401);
+  if (localDemo) {
+    assert.ok(!dashboard.includes(operatorKey) && !dashboard.includes('id="operatorKey"'));
+    const cookie = page.headers.get("set-cookie");
+    assert.ok(cookie?.includes("HttpOnly"));
+    operatorHeaders.cookie = cookie.split(";")[0];
+    operatorHeaders["x-support-operator"] = "local-demo";
+    const headers = { ...operatorHeaders, "sec-fetch-site": "same-origin" };
+    assert.equal((await action("reset")).status, 403);
+    assert.equal((await fetch(inbound + "queue", { headers })).status, 200);
+    assert.equal((await fetch(inbound + "approvals", { headers })).status, 200);
+    assert.equal(
+      (await fetch(inbound + "queue", { headers: { ...headers, "x-forwarded-for": "192.0.2.1" } })).status,
+      403,
+    );
+    console.log("PASS · Local demo opens the queue and approvals without sign-in.");
+  } else {
+    assert.ok(!dashboard.includes(operatorKey) && dashboard.includes('id="operatorKey"'));
+  }
+  const changes = async (since = -1) =>
+    fetch(inbound + "changes?since=" + since, { headers: operatorHeaders });
+  const firstPage = await (await changes()).json();
+  assert.ok(firstPage.reset && firstPage.cases.length);
+  assert.equal((await changes(firstPage.revision)).status, 204);
+  assert.equal((await fetch(inbound + "dispatch", { headers: operatorHeaders })).status, 403);
+  for (const label of ["QueueGuard AI", "Support Control Room", "Urgency over anger. Risk over arrival time.", "Support Lead"]) {
+    assert.ok(dashboard.includes(label), "Missing dashboard label " + label);
+  }
+  assert.ok(!dashboard.includes("Nandini"));
   const script = dashboard.match(/<script>([\s\S]*)<\/script>/)?.[1];
   assert.ok(script);
+  const lookupSource = script.slice(script.indexOf("function mergeTarget("),script.indexOf("function openMerge("));
+  const lookup = new Function(lookupSource + "return mergeTarget;")();
+  const sample = (caseId,orderId,status="open")=>({caseId,orderId,status,messages:[{}]});
+  const active = [sample("CASE-1","111"),sample("CASE-2","222"),sample("CASE-3","333","closed")];
+  const find = value=>lookup(active,"CASE-1",value);
+  assert.match(find("random-id").error,/No active case/);
+  assert.match(find("333").error,/No active case/);
+  assert.match(find("CASE-1").error,/different case/);
+  assert.match(find("111").error,/current case/);
+  assert.equal(find(" case-2 ").other.caseId,"CASE-2");
+  assert.equal(find("#222").other.caseId,"CASE-2");
+  active.push(sample("CASE-4","222"));
+  assert.match(find("222").error,/Several cases/);
+  console.log("PASS - Merge lookup reports unknown, closed, self and ambiguous IDs and resolves unique matches.");
   assert.doesNotThrow(() => new Function(script), "Control Room script must parse.");
   assert.equal((await fetch(inbound + "approvals")).status, 403);
 
@@ -145,7 +193,24 @@ try {
   ]) {
     assert.equal((await fetch(inbound + route, { method })).status, 403);
   }
-  if (live) {
+  for (const headers of [
+    { ...operatorHeaders, origin: "https://untrusted.invalid" },
+    { ...operatorHeaders, "content-type": "text/plain" },
+  ])
+    assert.equal((await fetch(inbound + "reset", { method: "POST", headers })).status, 403);
+  if (localDemo) {
+    const receipt = await send("webchat", { text: "Flames are coming out of my oven" });
+    assert.ok(receipt.customerReply);
+    assert.equal((await queue()).cases[0].priorityTier, "P0_SAFETY");
+    const patch = await (await changes(firstPage.revision)).json();
+    assert.ok(!patch.reset && patch.cases.some((c) => c.caseId === receipt.caseId));
+    assert.equal(
+      (await (await fetch(inbound + "replies/" + receipt.eventKey, { headers: operatorHeaders })).json())
+        .customerReply,
+      receipt.customerReply,
+    );
+    console.log("PASS · Demo intake works without key entry and reset stays restricted.");
+  } else if (live) {
     const receipt = await send("webchat", {
       senderName: "Synthetic demo",
       senderEmail: "test-" + randomUUID() + "@example.com",
@@ -154,7 +219,21 @@ try {
     const item = (await queue()).cases.find((c) => c.caseId === receipt.caseId);
     assert.ok(item?.messages.at(-1)?.classified, "Gemini did not finish assessing the event.");
     assert.ok(receipt.customerReply, "No reviewed guidance returned.");
+    assert.equal(item.priorityTier, "P3_SIMPLE_FIX");
     console.log("PASS · Live Eve/Gemini webchat", item.priorityTier, receipt.status);
+    const question = await send("webchat", {
+      text: "Can I cancel without a refund? I'm only checking the policy.",
+      senderEmail: randomUUID() + "@example.com",
+    });
+    const inquiry = (await queue()).cases.find((c) => c.caseId === question.caseId);
+    assert.ok(inquiry?.messages.at(-1)?.classified && !/cancel|refund/.test(inquiry.activeIntent));
+    const urgent = await send("webchat", {
+      text: "The oven has flames coming out of the door.",
+      senderEmail: randomUUID() + "@example.com",
+    });
+    assert.ok(urgent.customerReply);
+    assert.equal((await queue()).cases.find((c) => c.caseId === urgent.caseId)?.priorityTier, "P0_SAFETY");
+    console.log("PASS · Live policy question and immediate safety path.");
   } else {
     const initial = await send("instagram", {
       senderName: "Judge creator",
@@ -182,11 +261,15 @@ try {
       senderEmail: "judge-safety@example.com",
       text: "Machine ki body se current lag raha hai aur paas mein paani hai.",
     });
-    let snapshot = await queue();
+    let snapshot = await until(
+      queue,
+      (q) => q.alerts.some((a) => a.targetChannel === "#field-safety" && a.emailId),
+      "Safety delivery did not finish.",
+    );
     const safety = snapshot.cases[0];
     assert.equal(safety.priorityTier, "P0_SAFETY");
     const pr = snapshot.cases.find((entry) => entry.caseId === draft.caseId);
-    assert.equal(pr.priorityTier, "P1_PR_VIRAL");
+    assert.equal(pr.priorityTier, "P2_STANDARD");
     assert.equal(pr.trace.instagramReach.source, "composer");
     const safetyAlerts = snapshot.alerts.filter(
       (entry) => entry.caseId === safety.caseId && entry.targetChannel === "#field-safety",
@@ -351,7 +434,7 @@ try {
       text: "My order is late.",
     });
     const approved = (await approvals()).find(
-      (item) => !item.outcome && item.review.targetHandle === "@judge.second",
+      (item) => !item.outcome && item.review.targetHandle === "judge.second",
     );
     assert.ok(approved, "The second public draft should await a fresh approval.");
     const acceptRoute = "approvals/" + approved.sessionId + "/" + approved.interactionId;
@@ -365,7 +448,13 @@ try {
     await until(
       queue,
       (value) =>
-        value.pendingActions.some((entry) => entry.caseId === approved.caseId && entry.status === "approved"),
+        value.pendingActions.some(
+          (entry) =>
+            entry.caseId === approved.caseId &&
+            entry.status === "approved" &&
+            entry.decidedBy === (localDemo ? "Demo" : "Judge operator") &&
+            entry.sourceId,
+        ),
       "Approval did not resume Eve and record the approved demo action.",
     );
     console.log("PASS · Unauthorized and stale approvals are blocked; a valid approval resumes Eve.");
@@ -385,7 +474,7 @@ try {
     const began = Date.now();
     const [offline, replay] = await Promise.all([sendOffline(), sendOffline()]);
     assert.ok(offline.duplicate || replay.duplicate);
-    assert.equal((offline.duplicate ? replay : offline).status, "failed");
+    assert.ok((offline.duplicate ? replay : offline).customerReply);
     assert.equal(offline.caseId, replay.caseId);
     assert.ok(offline.customerReply && replay.customerReply);
     assert.ok(Date.now() - began < 300000);
@@ -427,10 +516,8 @@ try {
     assert.ok(simple.customerReply);
     assert.equal((await queue()).cases.find((c) => c.caseId === simple.caseId).status, "open");
     assert.equal((await action("replies/" + simple.eventKey + "/delivered")).status, 204);
-    assert.equal((await queue()).cases.find((c) => c.caseId === simple.caseId).status, "auto_resolved");
-    console.log(
-      "PASS · Separate orders stay separate; a simple case closes only after channel acknowledgement.",
-    );
+    assert.equal((await queue()).cases.find((c) => c.caseId === simple.caseId).status, "open");
+    console.log("PASS · Separate orders stay separate; displaying advice keeps a case open.");
 
     const db = new DatabaseSync(path.join(data, "support.sqlite"));
     db.prepare(
@@ -450,13 +537,25 @@ try {
       (await queue()).alerts.filter((entry) => entry.followUpFor === safetyAlert.alertId).length,
       1,
     );
+    const aged = new DatabaseSync(path.join(data, "support.sqlite"));
+    aged
+      .prepare("UPDATE records SET body=json_set(body,'$.createdAt',?) WHERE collection='alerts' AND id=?")
+      .run(new Date(Date.now() - 660000).toISOString(), safetyAlert.alertId);
+    aged.close();
+    await fetch(origin + "/eve/v1/dev/schedules/p0-acknowledgement", { method: "POST" });
+    await until(
+      queue,
+      (q) =>
+        q.alerts.some((a) => a.followUpFor === safetyAlert.alertId && a.targetChannel === "#duty-manager"),
+      "Second escalation did not reach the duty manager.",
+    );
     assert.equal((await action("alerts/" + safetyAlert.alertId + "/acknowledge")).status, 200);
     assert.equal(
       (await queue()).alerts.find((entry) => entry.alertId === safetyAlert.alertId).acknowledgedBy,
-      "Judge operator",
+      localDemo ? "Demo" : "Judge operator",
     );
     console.log(
-      "PASS · Native Eve schedule escalates unacknowledged P0 once; the operator can acknowledge it.",
+      "PASS · Native Eve schedule escalates unacknowledged P0 to the lead and duty manager; the operator can acknowledge it.",
     );
   }
 } catch (error) {

@@ -2,7 +2,7 @@ import { refundRequested } from "../lib/signals";
 import { eventKeyFromTurn, findEvent } from "../lib/intake";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { appendAuditLog, loadStore, updateStore, type TriageTrace, type OrderRecord } from "../lib/store";
+import { appendAuditLog, readStore, updateStore, type TriageTrace, type OrderRecord } from "../lib/store";
 import { callStoreOps } from "../lib/store-ops-client";
 
 export default defineTool({
@@ -19,11 +19,13 @@ export default defineTool({
   }),
   async execute({ orderId, customerEmail, customerClaimAboutRefund }, ctx) {
     const key = eventKeyFromTurn(ctx);
-    const inbound = findEvent(loadStore(), key);
-    if (key) customerEmail = inbound?.m.audience === "private" ? inbound.m.senderEmail : undefined;
+    const inbound = readStore((s) => findEvent(s, key), { tokens: ["event:" + key] });
+    if (!key || !inbound)
+      return { verificationStatus: "BLOCKED", summary: "Saved complaint required.", order: null };
+    customerEmail = inbound?.m.audience === "private" ? inbound.m.senderEmail : undefined;
     if (inbound) {
-      orderId = inbound.m.orderIdHint ?? orderId ?? inbound.c.orderId;
-      customerClaimAboutRefund ||= refundRequested(inbound.m.text);
+      orderId = inbound.m.orderIdHint ?? inbound.c.orderId;
+      customerClaimAboutRefund = refundRequested(inbound.m.text);
     }
     const cleanId = orderId?.replace(/^#/, "").trim();
     const email = customerEmail?.trim().toLowerCase();
@@ -31,10 +33,19 @@ export default defineTool({
     let source = "store_ops_mcp";
     function evidence(status: TriageTrace["recordVerification"], summary: string) {
       if (key)
-        updateStore((store) => {
-          const event = findEvent(store, key);
-          if (event) event.m.verification = { status, summary, orderId: order?.orderId };
-        });
+        updateStore(
+          (store) => {
+            const event = findEvent(store, key);
+            if (event)
+              event.m.verification = {
+                status,
+                summary,
+                recordVersion: order?.recordVersion,
+                orderId: order?.orderId,
+              };
+          },
+          { tokens: ["event:" + key] },
+        );
       return { verificationStatus: status, summary, source, order: order ?? null };
     }
     if (!email) {

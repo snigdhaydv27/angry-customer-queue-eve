@@ -1,18 +1,25 @@
+import { exportEnabled } from "../lib/bridge";
+import { refundRequested, cancellationRequested } from "../lib/signals";
 import { currentAction } from "../lib/intake";
 import { defineTool } from "eve/tools";
-import { operatorApproval } from "../lib/operator";
+import { operatorApproval, approver } from "../lib/operator";
 import { z } from "zod";
 import { appendAuditLog, updateStore } from "../lib/store";
 
 export default defineTool({
   description:
-    "Execute an order cancellation and/or refund after Human-in-the-Loop approval. Prevents duplicate refunds when ERP already shows a processed UTR unless explicitly flagged as bank-trace escalation, and blocks stale case versions.",
+    "Queue a cancellation/refund request after Human-in-the-Loop approval. Prevents duplicate refunds when ERP already shows a processed UTR unless explicitly flagged as bank-trace escalation, and blocks stale case versions.",
   approval: operatorApproval,
   inputSchema: z.object({
     caseId: z.string(),
     caseVersion: z.number().int().min(1),
     orderId: z.string(),
-    actionType: z.enum(["cancel_and_refund", "refund_only", "initiate_bank_trace_for_processed_refund"]),
+    actionType: z.enum([
+      "cancel_only",
+      "cancel_and_refund",
+      "refund_only",
+      "initiate_bank_trace_for_processed_refund",
+    ]),
     amountInr: z.number().nonnegative(),
     justification: z.string(),
   }),
@@ -47,8 +54,9 @@ export default defineTool({
       ) {
         return { executed: false, reason: "Bank trace requires a matching processed refund." };
       }
+      const cancelOnly = actionType === "cancel_only";
       if (
-        amountInr <= 0 ||
+        (cancelOnly ? amountInr !== 0 : amountInr <= 0) ||
         amountInr > order.amountInr ||
         !Number.isSafeInteger(Math.round(amountInr * 100)) ||
         Math.round(amountInr * 100) / 100 !== amountInr
@@ -58,11 +66,13 @@ export default defineTool({
       const last = c.messages.at(-1);
       if (
         !currentAction(c, ctx) ||
+        (process.env.SUPPORT_DEMO_MODE === "0" &&
+          (!order.recordVersion || order.recordVersion !== last?.verification?.recordVersion)) ||
         order.customerEmail.toLowerCase() !== c.customerEmail ||
         last?.verification?.orderId !== cleanId ||
-        !/refund|cancel|bank_trace/.test(c.activeIntent) ||
-        (actionType === "cancel_and_refund" &&
-          (!/cancel/.test(c.activeIntent) || order.status === "delivered"))
+        (!cancelOnly && !refundRequested(last.text)) ||
+        ((cancelOnly || actionType === "cancel_and_refund") &&
+          (!cancellationRequested(last.text) || order.status === "delivered" || order.status === "cancelled"))
       ) {
         return { executed: false, reason: "Current verified order and customer intent required." };
       }
@@ -76,32 +86,41 @@ export default defineTool({
         };
       }
 
-      if (actionType !== "initiate_bank_trace_for_processed_refund") {
-        if (actionType === "cancel_and_refund") order.status = "cancelled";
-        order.refund = {
-          status: "initiated",
-          amountInr,
-          processedDate: new Date().toISOString().slice(0, 10),
-          utr: `UTR-PEND-${Date.now().toString().slice(-6)}`,
-          method: "Original Payment Method",
-          note: `Approved via HITL for ${caseId}: ${justification}`,
-        };
-      }
-
-      const actionId = `FIN-${Date.now()}`;
+      const decidedBy = approver(store, ctx);
+      if (!decidedBy || decidedBy === c.owner)
+        return { executed: false, reason: "Independent finance approval required." };
+      // Demo approvals never mutate the evidence used by subsequent lookups.
+      const financialKind =
+        actionType === "initiate_bank_trace_for_processed_refund" ? "trace" : "order_change";
+      if (
+        store.pendingActions.some(
+          (a) =>
+            a.type === "refund_or_cancel" &&
+            a.status === "approved" &&
+            (a.orderId === cleanId || (!a.orderId && a.draftContent.includes("Order #" + cleanId + " ("))) &&
+            (a.financialKind ?? "order_change") === financialKind,
+        )
+      )
+        return { executed: false, reason: "An approved decision already exists for this order." };
+      const actionId = `FIN-${crypto.randomUUID()}`;
       store.pendingActions.unshift({
         actionId,
         caseId,
         caseVersion,
         type: "refund_or_cancel",
-        channel: "email",
+        orderId: cleanId,
+        recordVersion: order.recordVersion,
+        financialKind,
+        actionType,
+        channel: last.channel,
         target: order.customerEmail,
         draftContent: `${actionType} for Order #${cleanId} (₹${amountInr}): ${justification}`,
         amountInr,
+        external: exportEnabled() ? { state: "ready" } : undefined,
         status: "approved",
         createdAt: new Date().toISOString(),
         decidedAt: new Date().toISOString(),
-        decidedBy: "Human Approver (HITL)",
+        decidedBy,
       });
 
       appendAuditLog({
@@ -115,7 +134,11 @@ export default defineTool({
 
       return {
         executed: false,
-        status: "approved_demo",
+        status: exportEnabled()
+          ? "awaiting_finance_review"
+          : process.env.SUPPORT_DEMO_MODE === "0"
+            ? "approved_recorded"
+            : "approved_demo",
         actionId,
         orderId: cleanId,
         actionType,
