@@ -1,3 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+// A public preview only operates on the per-request fictional store.
+export const previewStore = new AsyncLocalStorage<StoreState>();
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -512,6 +515,8 @@ export function updateStore<T>(
   operation: (state: StoreState, nextCaseId: () => string) => T,
   scope?: Scope,
 ): T {
+  const preview=previewStore.getStore();
+  if(preview)return operation(preview,()=>"CASE-"+(1001+preview.cases.length));
   return transaction(true, (db) => {
     const { state, original } = snapshot(db, scope);
     const result = operation(
@@ -558,6 +563,8 @@ export function updateStore<T>(
   });
 }
 export function readStore<T>(read: (state: StoreState) => T, scope?: Scope): T {
+  const preview=previewStore.getStore();
+  if(preview)return read(preview);
   return transaction(false, (db) => read(snapshot(db, scope).state));
 }
 export function loadStore(): StoreState {
@@ -581,6 +588,7 @@ export function isActive(c: SupportCase) {
 }
 
 export function appendAuditLog(entry: Record<string, unknown>): void {
+  if(previewStore.getStore())return;
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const line = JSON.stringify({ ts: new Date().toISOString(), ...entry });

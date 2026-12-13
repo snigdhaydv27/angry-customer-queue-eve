@@ -1,7 +1,7 @@
 import { dashboardStyles } from "./dashboard-styles.js";
 import { dashboardThreadScript } from "./dashboard-threads.js";
 
-export function renderControlRoomHtml(demoMode = false, showDemoAdmin = false): string {
+export function renderControlRoomHtml(demoMode = false, showDemoAdmin = false, preview = false): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -23,10 +23,10 @@ export function renderControlRoomHtml(demoMode = false, showDemoAdmin = false): 
 <small>Demo tools</small>
 <button data-view="samples" data-icon="grid">Sample complaints</button>
 ${!showDemoAdmin ? "" : '<button data-view="orders" data-icon="box">Demo orders</button>'}
-<small>Schedules</small>
+${preview ? "" : `<small>Schedules</small>
 <button data-icon="clock" onclick="triggerSchedule('sla-sweep')">Run SLA sweep</button>
 <button data-icon="shield" onclick="triggerSchedule('p0-acknowledgement')">Check P0 alerts</button>
-<button data-icon="chart" onclick="triggerSchedule('daily-product-digest')">Run EOD digest</button>
+<button data-icon="chart" onclick="triggerSchedule('daily-product-digest')">Run EOD digest</button>`}
 </nav>
 ${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset store</button>'}
 <footer><span class="avatar">SL</span><div><b>Support Lead</b><div class="meta">Customer support</div></div></footer>
@@ -34,7 +34,7 @@ ${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset s
 <button id="shade" aria-label="Close navigation" onclick="toggleRail()"></button>
 <main id="operations">
 <header><button id="menu" aria-label="Toggle navigation" onclick="toggleRail()" data-icon="panel"></button><div class="crumb"><strong><span>QueueGuard AI · </span>Support Control Room</strong><div>Urgency over anger. Risk over arrival time.</div></div><b id="crumb">Priority queue</b><time id="date"></time><span id="live">Connecting</span><button data-icon="refresh" aria-label="Refresh queue" onclick="refresh()"></button></header>
-<div class="page">
+<div class="page">${preview ? '<div class="sub">Public demo · Rule-based triage with fictional orders. No Gemini calls or external actions. Use fictional details. Reload to reset.</div>' : ""}
 <div class="title"><h1 id="heading">Priority queue</h1><button id="morningBatch" data-icon="play" onclick="fireAllMorningQueue()">Run morning queue</button><button class="primary" data-icon="plus" onclick="openCompose()">New complaint</button></div>
 <section id="casesPanel" class="view">
 <div id="stats">
@@ -59,7 +59,7 @@ ${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset s
           </div>
         </section>
           <section class="card view" id="alertsPanel" aria-label="Team alerts" hidden><h2>Team alerts</h2><div class="record-list" tabindex="0" id="alertsList" role="region" aria-label="Alert list"></div></section>
-          <section class="card view" id="approvalsPanel" aria-label="Approvals" hidden><h2>Review requested actions</h2>${demoMode ? '<p class="sub">Local demo · Public replies and email are simulated. Finance approval and admin actions require named credentials.</p>' : '<label>Operator key <input id="operatorKey" type="password" autocomplete="off" placeholder="Required"></label> <button class="primary" onclick="refresh()">Load approvals</button>'}<div class="record-list" id="approvalsList" aria-live="polite"></div></section>
+          <section class="card view" id="approvalsPanel" aria-label="Approvals" hidden><h2>Review requested actions</h2>${demoMode ? '<p class="sub">Demo · Public replies and email are simulated. Finance approval and admin actions require named credentials.</p>' : '<label>Operator key <input id="operatorKey" type="password" autocomplete="off" placeholder="Required"></label> <button class="primary" onclick="refresh()">Load approvals</button>'}<div class="record-list" id="approvalsList" aria-live="polite"></div></section>
           <section class="card view" id="outboxPanel" aria-label="Email outbox" hidden><h2>Email outbox</h2><div class="record-list" tabindex="0" id="outboxList" role="region" aria-label="Outbound messages"></div></section>
       <div class="card view" hidden id="samples">
         <h2>Sample complaints</h2>
@@ -265,7 +265,7 @@ function renderCases(){
  (c.legalHold?'<strong class="badge P0_LEGAL">Legal hold · No customer contact</strong>':'')+
  '<div class="reader-body"><h3>Conversation <span>'+c.messages.length+'</span></h3>'+
  c.messages.map(m=>'<article><div class="meta">'+icon(m.channel==="email"?"mail":"chat")+esc(channelName(m))+' · '+when(m)+'</div><div class="message">'+esc(m.text)+'</div>'+(m.audience==="public"&&m.sourceId?'<small>Source · '+esc(m.sourceId)+'</small>':'')+(m.attachmentName?'<small>'+esc(m.attachmentName)+'</small>':'')+(m.safetyDraft&&!c.legalHold?'<p>Safety draft · requires approval · '+esc(m.safetyDraft)+'</p>':'')+(m.customerReply?'<div class="reply"><b>Customer guidance · '+(m.deliveredAt?'Presented':'Prepared')+'</b><br>'+esc(m.customerReply)+'</div>':'')+'</article>').join('')+
- '<div class="assessment"><b>'+icon("star")+' Eve assessment</b><div id="summary"></div><div class="tags">'+[c.activeIntent,t.languageDetected,t.tone,t.recordVerification,t.identityLinkStatus,"Score "+c.subScore].filter(Boolean).map(v=>'<span class="pill">'+esc(v?.replaceAll("_"," "))+'</span>').join('')+'</div><p>'+esc(t.recordSummary)+(t.toneVsRiskOverride?'<br>'+esc(t.toneVsRiskOverride):'')+(t.socialReach?'<br>Social reach · '+esc(t.socialReach.status)+' · '+esc(t.socialReach.source)+' · '+esc(t.socialReach.followers??"Unknown"):'')+'</p><div class="meta">'+esc(c.messages.at(-1).intakeStatus||"")+'</div></div>'+
+ '<div class="assessment"><b>'+icon("star")+' ' + (publicPreview?'Rule-based assessment':'Eve assessment') + '</b><div id="summary"></div><div class="tags">'+[c.activeIntent,t.languageDetected,t.tone,t.recordVerification,t.identityLinkStatus,"Score "+c.subScore].filter(Boolean).map(v=>'<span class="pill">'+esc(v?.replaceAll("_"," "))+'</span>').join('')+'</div><p>'+esc(t.recordSummary)+(t.toneVsRiskOverride?'<br>'+esc(t.toneVsRiskOverride):'')+(t.socialReach?'<br>Social reach · '+esc(t.socialReach.status)+' · '+esc(t.socialReach.source)+' · '+esc(t.socialReach.followers??"Unknown"):'')+'</p><div class="meta">'+esc(c.messages.at(-1).intakeStatus||"")+'</div></div>'+
  caseTools(c)+'</div>';
  formatReply($('summary'),t.reasoningSummary||'Awaiting assessment');
 }
@@ -303,7 +303,7 @@ async function submitComplaint(payload, waitForReply) {
   const fingerprint = JSON.stringify(payload);
   const sourceEventId = uncertainSubmissions.get(fingerprint) || crypto.randomUUID();
   uncertainSubmissions.set(fingerprint,sourceEventId);
-  const res = await fetch("/eve/v1/inbound/" + payload.channel + (waitForReply ? "?wait=1" : ""), {
+  const res = await dashboardRequest("/eve/v1/inbound/" + payload.channel + (waitForReply ? "?wait=1" : ""), {
     method: "POST",
     headers: operatorHeaders(),
     body: JSON.stringify({ ...payload, sourceEventId })
@@ -328,7 +328,7 @@ async function sendPayload(payload, reveal = true) {
     finishThread(view, data);
     if(data.status==="unconfirmed" && data.eventKey)pendingViews.set(data.eventKey,{view,payload});
     if(data.eventKey && data.customerReply && payload.channel==="webchat" && data.status!=="failed"){
-      await fetch("/eve/v1/inbound/replies/"+data.eventKey+"/delivered",{method:"POST",headers:operatorHeaders()}).catch(()=>setStatus("Reply shown. Receipt unconfirmed."));
+      await dashboardRequest("/eve/v1/inbound/replies/"+data.eventKey+"/delivered",{method:"POST",headers:operatorHeaders()}).catch(()=>setStatus("Reply shown. Receipt unconfirmed."));
     }
   } catch (error) {
     finishThread(view, {status:"failed", message:"Could not confirm the complaint result. " + error.message});
@@ -390,7 +390,7 @@ async function seedOrder() {
   if (!emailField.reportValidity()) return;
   button.disabled = true;
   try {
-    const response = await fetch("/eve/v1/inbound/orders", {
+    const response = await dashboardRequest("/eve/v1/inbound/orders", {
       method: "POST",
       headers: operatorHeaders(),
       body: JSON.stringify({
@@ -419,14 +419,14 @@ async function seedOrder() {
 
 async function triggerSchedule(name) {
   setStatus("Triggering eve schedule: " + name + "...");
-  const res = await fetch("/eve/v1/dev/schedules/" + name, { method: "POST" });
+  const res = await dashboardRequest("/eve/v1/dev/schedules/" + name, { method: "POST" });
   setStatus("Schedule '" + name + "' triggered (HTTP " + res.status + "). Refreshing alerts & outbox...");
   setTimeout(refresh, 1500);
 }
 
 async function resetDemo() {
   if(!confirm("Reset all demo cases, orders and approvals?"))return;
-  const result = await fetch("/eve/v1/inbound/reset", { method: "POST", headers: operatorHeaders() });
+  const result = await dashboardRequest("/eve/v1/inbound/reset", { method: "POST", headers: operatorHeaders() });
   if (!result.ok) return setStatus("Store reset failed. Check operator access.");
   selected=null;filterRisk('');
   pendingViews.clear();uncertainSubmissions.clear();
@@ -451,7 +451,7 @@ document.getElementById("operations").addEventListener("click", async (event) =>
   if (!button) return;
   button.disabled = true;
   try {
-    const response = await fetch("/eve/v1/inbound/" + button.dataset.operatorPath, {
+    const response = await dashboardRequest("/eve/v1/inbound/" + button.dataset.operatorPath, {
       method: "POST", headers: operatorHeaders(),
       body: button.dataset.decision ? JSON.stringify({ decision: button.dataset.decision }) : null,
     });
@@ -464,6 +464,26 @@ document.getElementById("operations").addEventListener("click", async (event) =>
   }
 });
 
+const publicPreview=${JSON.stringify(preview)};
+let demoEvents=[],previewQueue,previewTail=Promise.resolve();
+function dashboardRequest(url,options={}){
+ if(!publicPreview)return fetch(url,options);
+ const run=async()=>{
+   const path=url.split("?")[0].slice("/eve/v1/inbound/".length);
+   if(path.startsWith("replies/"))return new Response(null,{status:204});
+   const read=path==="changes";
+   if(read&&previewQueue)return Number(new URL(url,location.href).searchParams.get("since"))===previewQueue.revision?new Response(null,{status:204}):Response.json(previewQueue);
+   const next=read?demoEvents:demoEvents.concat({path,at:new Date().toISOString(),body:options.body?JSON.parse(options.body):null});
+   const res=await fetch("/eve/v1/inbound/preview/session",{method:"POST",headers:{"Content-Type":"application/json","x-queue-preview":"1"},body:JSON.stringify(next),signal:options.signal});
+   if(!res.ok)return res;
+   const snapshot=await res.json();
+   demoEvents=next;previewQueue=snapshot.queue;
+   return Response.json(read?previewQueue:snapshot.result);
+ };
+ const task=previewTail.then(run);
+ previewTail=task.catch(()=>{});
+ return task;
+}
 const pendingViews=new Map();
 let archive=false,caseCache=[];
 function toggleArchive(){
@@ -519,7 +539,7 @@ function openMerge(current,version){
     error.textContent="";
     submit.textContent="Merging…";
     try{
-      const result=await fetch("/eve/v1/inbound/cases/"+encodeURIComponent(current.caseId)+"/change",{
+      const result=await dashboardRequest("/eve/v1/inbound/cases/"+encodeURIComponent(current.caseId)+"/change",{
         method:"POST",headers:operatorHeaders(),signal:AbortSignal.timeout(15000),
         body:JSON.stringify({action:"merge",version,value:target.caseId,otherVersion:target.version,verification})
       });
@@ -553,7 +573,7 @@ async function caseAction(id,action,version){
   const prompts={assess:"Record your assessment after reviewing this message. Existing incident flags stay active.",chronology:"Confirm that the displayed message order is correct. Record the evidence, or cancel and request a fresh customer confirmation.",release:"Why is this legal hold incorrect?",dismiss:"Why is this safety flag a false positive?",transfer:"Assign to operator",resolve:"What resolved this case?"};
   const value=prompts[action]?prompt(prompts[action])?.trim():undefined;
   if(prompts[action]&&!value)return;
-  const res=await fetch("/eve/v1/inbound/cases/"+encodeURIComponent(id)+"/change",{
+  const res=await dashboardRequest("/eve/v1/inbound/cases/"+encodeURIComponent(id)+"/change",{
     method:"POST",headers:operatorHeaders(),body:JSON.stringify({action,version,value,messageId})
   });
   setStatus(res.ok?"Case updated.":await res.text());
@@ -589,9 +609,9 @@ async function refresh() {
   refreshing=true;
   try {
     const cursor=revision,limit=historyLimit,headers=operatorHeaders();
-    const res = await fetch("/eve/v1/inbound/changes?since="+cursor+"&history="+limit, {headers,cache:"no-store"});
+    const res = await dashboardRequest("/eve/v1/inbound/changes?since="+cursor+"&history="+limit, {headers,cache:"no-store"});
     if(cursor!==revision||limit!==historyLimit||headers["x-support-operator"]!==operatorHeaders()["x-support-operator"])return;
-    if(res.status===204){$("live").textContent="Live";$("live").className="online";return;}
+    if(res.status===204){$("live").textContent=publicPreview?"Demo":"Live";$("live").className="online";return;}
     if (!res.ok && ![401,403].includes(res.status)) throw new Error("Queue unavailable ("+res.status+")");
     if (!res.ok) { revision=-1;caseCache=[];dashboard={cases:[],alerts:[],outbox:[],approvals:[],spikes:[]};renderCases();
       for(const id of ["alertsList","approvalsList","outboxList","spikesBox"])$(id).textContent="";
@@ -618,10 +638,10 @@ async function refresh() {
       if(!m?.classified)continue;
       finishThread(view,{status:"assessed",message:c.caseId+" · "+c.priorityTier,customerReply:c.legalHold?undefined:m.customerReply,reply:c.trace.reasoningSummary});
       pendingViews.delete(key);uncertainSubmissions.delete(JSON.stringify(payload));
-      if(m.channel==="webchat" && m.customerReply && !c.legalHold)fetch("/eve/v1/inbound/replies/"+key+"/delivered",{method:"POST",headers:operatorHeaders()}).catch(()=>{});
+      if(m.channel==="webchat" && m.customerReply && !c.legalHold)dashboardRequest("/eve/v1/inbound/replies/"+key+"/delivered",{method:"POST",headers:operatorHeaders()}).catch(()=>{});
     }
     renderCases();
-    $('live').className='online';$('live').textContent='Live';
+    $('live').className='online';$('live').textContent=publicPreview?'Demo':'Live';
     $('alertCount').textContent=(data.alerts||[]).filter(a=>!a.acknowledgedAt).length;
     document.getElementById("alertsList").innerHTML = (data.alerts || []).map(a =>
       '<div class="case-item">' +

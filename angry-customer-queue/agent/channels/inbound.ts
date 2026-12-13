@@ -1,3 +1,4 @@
+import {previewEnabled,previewRequest} from "../lib/public-preview";
 import { listWork, dispatchWork, importOrder } from "../lib/bridge";
 import { escalate } from "../lib/escalations";
 import { intakeSignals, routineTracking } from "../lib/signals";
@@ -226,10 +227,11 @@ export default defineChannel({
       );
     }),
     // QueueGuard AI Support Control Room (zero-setup single server)
+    POST("/eve/v1/inbound/preview/session",async request=>previewRequest(request)),
     GET("/eve/v1/inbound/dashboard", async (request, { requestIp }) => {
       const demo = demoSession(request, requestIp);
       return new Response(
-        renderControlRoomHtml(Boolean(demo), !demo && process.env.SUPPORT_DEMO_MODE === "1"),
+        renderControlRoomHtml(Boolean(demo)||previewEnabled(), !demo && !previewEnabled() && process.env.SUPPORT_DEMO_MODE === "1",previewEnabled()),
         {
           headers: {
             "Content-Type": "text/html; charset=utf-8",

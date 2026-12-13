@@ -579,3 +579,20 @@ assert.equal(calls, 1);
 console.log(
   "PASS · Delayed hazards, fresh incidents, legal silence, ordering, recovery, lifecycle, verified links, conflicts, roles and quota cooldown.",
 );
+
+// Public preview replays only the current tab's operations in a fresh fictional store.
+const beforePreview=JSON.stringify(loadStore());
+process.env.VERCEL="1";
+for (const key of ["SUPPORT_OPERATOR_KEYS","SUPPORT_OPERATOR_KEY","SUPPORT_ADAPTER_KEY"])delete process.env[key];
+const {previewRequest}=await import("../agent/lib/public-preview.ts");
+const preview=(events)=>previewRequest(new Request("https://demo.invalid/preview/session",{method:"POST",headers:{"x-queue-preview":"1"},body:JSON.stringify(events)}));
+const demoEvent=(path,body)=>({path,body:{sourceEventId:crypto.randomUUID(),...body},at:new Date().toISOString()});
+const samples=[demoEvent("x",{text:"Your installation guy asked me for ₹500 extra cash for fitting",senderHandle:"@techwithsam"}),demoEvent("email",{text:"Kindly refund my order",senderEmail:"mohit.jain@example.com"}),demoEvent("webchat",{text:"My geyser is sparking"})];
+const snapshotPreview=await (await preview(samples)).json();
+assert.ok(snapshotPreview.result.customerReply);
+for(const tier of ["P0_SAFETY","P1_FRAUD","P2_CONFLICT"])assert.ok(snapshotPreview.queue.cases.some(c=>c.priorityTier===tier),tier);
+assert.equal((await (await preview([])).json()).queue.cases.length,1);
+assert.equal(JSON.stringify(loadStore()),beforePreview);
+process.env.SUPPORT_OPERATOR_KEY="team-only";
+assert.equal((await preview(samples)).status,403);
+console.log("PASS - Public preview triage, isolation and team lock.");

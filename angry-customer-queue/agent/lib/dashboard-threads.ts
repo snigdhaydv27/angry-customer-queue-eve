@@ -85,7 +85,7 @@ function startThread(payload) {
   const names = {webchat:"Website chat",instagram:"Instagram",email:"Email",x:"X"};
   customer.byline.insertBefore(element("span","channel",names[payload.channel] || payload.channel),customer.time);
   customer.body.append(element("div","message",payload.text));
-  const agent = comment("Eve","ev","agent");
+  const agent = comment(publicPreview?"Rules demo":"Eve",publicPreview?"QG":"ev","agent");
   const state = element("span","state","In progress");
   state.dataset.state = "pending";
   state.setAttribute("role","status");

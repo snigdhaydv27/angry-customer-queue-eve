@@ -14,6 +14,12 @@ QueueGuard AI puts the geyser first. It gives the parent immediate safety guidan
 
 [Run locally](#run-locally) · [Demo walkthrough](#demo-walkthrough) · [Architecture](#architecture) · [Configuration](#configuration) · [Verification](#verification)
 
+## Public dashboard on Vercel
+
+Open [QueueGuard AI](https://angry-customer-queue-eve.vercel.app/eve/v1/inbound/dashboard) after deploying this revision. The domain root shows Eve’s status page. Leave operator and adapter credentials unset and keep demo mode enabled for a keyless preview. Named team installations retain the access check.
+
+The public preview uses the same intake, risk rules, priority engine and case controls with fictional orders. Each tab replays its own actions on the server. Reloading clears the session. Use fictional details only. The preview supports up to 80 actions and simulates public approval. It does not call Gemini, send mail, execute financial actions or run background sweeps. Use the local setup below to evaluate the full agent.
+
 ## Run locally
 
 Use **Node.js 24.12+** and npm. Open PowerShell in the extracted project folder containing `package.json`. Install the locked dependencies once.
