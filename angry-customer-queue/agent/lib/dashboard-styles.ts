@@ -93,7 +93,7 @@ summary{cursor:pointer;font-weight:600;font-size:13px}
 }
 .case-tools [data-case-action="transfer"]{--action-color:#2958b9}
 .case-tools [data-case-action="resolve"]{--action-color:#994507}
-.case-tools [data-case-action="merge"]{--action-color:#475676}
+.case-tools [data-case-action="force merge"]{--action-color:#9a3412}
 .case-tools button:hover{filter:brightness(.88)}
 .case-tools button:active{filter:brightness(.76)}
 .case-tools button:focus-visible{outline:2px solid #202344;outline-offset:3px}
@@ -138,9 +138,12 @@ pre{white-space:pre-wrap;font:inherit}
 #statusBar,#successToast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:12px 18px;border-radius:12px;z-index:8;pointer-events:none;max-width:90vw}
 #successToast{background:#126149}
 dialog{width:min(540px,95vw);border:0;border-radius:18px;padding:0;color:inherit}
+#emailDialog{width:min(640px,95vw)}
+#emailForm{padding:24px;max-height:85vh;overflow:auto;overflow-wrap:anywhere}
+#emailForm textarea{line-height:1.5;min-height:180px}
+.email-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 #mergeForm{padding:24px;display:grid;gap:12px;font-size:14px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
 #mergeForm label{font-weight:600}
-#mergeReference input{width:100%;margin-top:6px}
 #mergeForm p:empty{display:none}
 .merge-actions{display:flex;gap:10px;justify-content:flex-end}
 #mergeSubmit:disabled{opacity:.5;cursor:not-allowed}

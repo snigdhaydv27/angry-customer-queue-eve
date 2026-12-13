@@ -52,6 +52,7 @@ export interface CaseMessage {
   likes?: number;
   attachmentName?: string;
   orderIdHint?: string;
+  autoMergeReason?: string;
   text: string;
   receivedAt: string;
   intent?: string;
@@ -108,7 +109,7 @@ export interface TriageTrace {
   toneVsRiskOverride: string | null;
   recordVerification: "VERIFIED_MATCH" | "CONFLICT_DETECTED" | "NOT_FOUND" | "UNAVAILABLE";
   recordSummary: string;
-  identityLinkStatus: "NEW_CASE" | "AUTO_MERGED" | "SOFT_LINK_SUGGESTED";
+  identityLinkStatus: "NEW_CASE" | "AUTO_MERGED" | "FORCE_MERGED" | "SOFT_LINK_SUGGESTED";
   possibleRelatedCases: string[];
   guardrailsApplied: string[];
   reasoningSummary: string;
@@ -180,6 +181,7 @@ export interface TeamAlert {
 export type EmailStatus = "demo_outbox" | "provider_accepted" | "delivered" | "failed";
 
 export interface ApprovalRequest {
+  draftVersion?: number;
   reservedAt?: number;
   callId?: string;
   decision?: "approve" | "deny";

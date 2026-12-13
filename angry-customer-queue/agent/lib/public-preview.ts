@@ -1,3 +1,6 @@
+import { reviewCriticalEmail } from "./critical-email";
+import { seedOrder } from "./demo-orders";
+import { matchesBuyer, mismatchSummary, missingIdentity, unknownOrder } from "./order-identity";
 import {
   createInitialSeedState,
   previewStore,
@@ -31,12 +34,14 @@ const complaint = inboundSchema.extend({
 });
 function apply(s: StoreState, { path, body, at }: z.infer<typeof action>) {
   const [kind, id, op] = path.split("/");
+  if (path === "orders") return seedOrder(body, true);
   if (kind === "cases" && op === "change")
     return changeCase(id, "Demo", body, true);
   if (kind === "alerts" && op === "acknowledge")
     return acknowledgeAlert(id, "Demo") ? {} : null;
+  if (kind === "approvals" && id === "critical-email") return reviewCriticalEmail(op, "Demo", body);
   if (kind === "approvals") {
-    const a = s.approvalRequests?.find((v) => v.interactionId === op);
+    const a = s.approvalRequests?.find((v) => v.sessionId === id && v.interactionId === op);
     const choice = z
       .object({ decision: z.enum(["approve", "deny"]) })
       .parse(body);
@@ -76,12 +81,13 @@ function apply(s: StoreState, { path, body, at }: z.infer<typeof action>) {
   m.receivedAt = at;
   m.classified = true;
   m.intakeStatus = "Rules demo";
-  const order = s.orders.find(
-    (o) =>
-      o.customerEmail === m.senderEmail &&
-      (!m.orderIdHint || o.orderId === m.orderIdHint),
+  const reference = m.orderIdHint ?? c.orderId;
+  const candidates = s.orders.filter((o) =>
+    reference ? o.orderId === reference : o.customerEmail.toLowerCase() === m.senderEmail,
   );
-  c.orderId ??= order?.orderId ?? m.orderIdHint ?? null;
+  const candidate = candidates.length === 1 ? candidates[0] : undefined;
+  const order = candidate && matchesBuyer(candidate, m.senderEmail, m.senderName) ? candidate : undefined;
+  c.orderId ??= order?.orderId ?? null;
   const intent = financialIntent(m.text);
   const conflict = order?.refund?.status === "processed" && intent.refund;
   const reach = kind === "instagram" && m.senderHandle === "divya.cooks";
@@ -141,7 +147,7 @@ function apply(s: StoreState, { path, body, at }: z.infer<typeof action>) {
         : "NOT_FOUND",
     recordSummary: order
       ? "Demo order #" + order.orderId + " · " + order.status
-      : "No verified demo order.",
+      : !m.senderEmail ? missingIdentity : candidate ? mismatchSummary : unknownOrder,
   });
   if (simple && !safety && !fraud && !c.legalHold)
     m.customerReply =
@@ -181,6 +187,8 @@ function apply(s: StoreState, { path, body, at }: z.infer<typeof action>) {
     });
   return {
     status: "assessed",
+    caseId: c.caseId,
+    autoMergeReason: m.autoMergeReason,
     message: c.caseId + " · " + c.priorityTier,
     reply: summary,
     customerReply: c.legalHold ? undefined : m.customerReply,
@@ -198,14 +206,14 @@ export async function previewRequest(request: Request) {
     return await previewStore.run(s, async () => {
       let result: unknown = {};
       for (const event of events) {
-        result = apply(s, event);
+        result = await apply(s, event);
         if (!result)
           return new Response("Case changed. Check the queue.", {
             status: 409,
           });
         if (result instanceof Response) {
           if (!result.ok) return result;
-          result = {};
+          result = await result.json();
         }
       }
       return Response.json(
@@ -213,13 +221,14 @@ export async function previewRequest(request: Request) {
           result,
           queue: {
             revision: events.length,
+            approvalAccess: { actor: "Demo", review: true, finance: false },
             reset: true,
             changes: [],
             cases: s.cases,
             archived: s.cases.filter((c) => !isActive(c)).length,
             alerts: s.alerts,
             approvals: s.approvalRequests ?? [],
-            outbox: [],
+            outbox: s.outbox,
             spikes: [],
           },
         },

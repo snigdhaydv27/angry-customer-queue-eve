@@ -1,4 +1,5 @@
-import { safetyAdvice, publicSafetyDraft } from "./intake";
+import { matchesBuyer, namesConflict } from "./order-identity";
+import { prepareCriticalEmail, safetyAdvice, publicSafetyDraft } from "./intake";
 import { z } from "zod";
 import { appendAuditLog, isActive, updateStore } from "./store";
 
@@ -17,16 +18,17 @@ const changeSchema = z.object({
   version: z.number().int().positive(),
   value: z.string().trim().max(500).optional(),
   messageId: z.string().optional(),
-  verification: z.string().trim().min(6).max(200).optional(),
+  force: z.boolean().optional(),
   otherVersion: z.number().int().optional(),
 });
 
 export function changeCase(caseId: string, actor: string, input: unknown, reviewer = false) {
   const parsed = changeSchema.safeParse(input);
   if (!parsed.success) return new Response("Invalid case change", { status: 400 });
-  const { action, value, version, otherVersion, messageId, verification } = parsed.data;
+  const { action, value, version, otherVersion, messageId, force } = parsed.data;
+  let keptId = caseId, keptVersion = version;
   const outcome = updateStore((store) => {
-    const c = store.cases.find((v) => v.caseId === caseId);
+    let c = store.cases.find((v) => v.caseId === caseId);
     if (!c || !c.messages.length || c.version !== version) return "Case changed. Refresh before acting.";
     if (isActive(c) === (action === "reopen")) return "Case status changed.";
     if (
@@ -138,28 +140,34 @@ export function changeCase(caseId: string, actor: string, input: unknown, review
       c.resolution = undefined;
       c.version++;
     } else {
-      const other = store.cases.find((v) => v.caseId === value);
+      let other = store.cases.find((v) => v.caseId === value);
       if (!other || other === c || !isActive(other) || other.version !== otherVersion)
         return "Check both active case IDs and versions.";
-      const crossChannel = Boolean(c.customerEmail) !== Boolean(other.customerEmail);
-      const publicCase = c.customerEmail ? other : c;
-      if (crossChannel) {
-        if (!verification || !publicCase.messages.some((m) => m.audience === "public" && m.senderHandle))
-          return "A verified public handle and private identity reference are required.";
-      } else if (
-        !c.customerEmail ||
-        !other.customerEmail ||
-        c.customerEmail.trim().toLowerCase() !== other.customerEmail.trim().toLowerCase()
-      ) {
-        return "Conflicting order or identity.";
-      }
+      if (!force) return "Only force merge is supported.";
       const hints = new Set(
         [...c.messages, ...other.messages]
           .map((m) => m.orderIdHint)
           .concat([c.orderId ?? undefined, other.orderId ?? undefined])
           .filter(Boolean),
       );
-      if (hints.size > 1) return "Different order references.";
+      if (hints.size > 1) return "Cannot merge cases with different order IDs.";
+      // Check both original versions before choosing the case that owns the order.
+      if (!c.orderId && other.orderId) [c, other] = [other, c];
+      keptId = c.caseId;
+      keptVersion = c.version;
+      if (c.customerEmail && other.customerEmail &&
+          (c.customerEmail.trim().toLowerCase() !== other.customerEmail.trim().toLowerCase() ||
+           namesConflict(c.customerName, other.customerName))) {
+        const linkedId = c.orderId;
+        const order = store.orders.find(o => o.orderId === linkedId);
+        if (!order || !matchesBuyer(order, c.customerEmail, c.customerName))
+          return "Neither case has a verified buyer for this order.";
+        const sameOrder = other.orderId === order.orderId || other.messages.some(m => m.orderIdHint === order.orderId);
+        const sameName = other.customerName.trim().toLowerCase() !== "unknown customer" &&
+          !namesConflict(order.customerName, other.customerName);
+        if (!sameOrder && !sameName)
+          return "The other complaint needs a matching buyer name or order ID.";
+      }
       const newer =
         Date.parse(other.messages.at(-1)?.occurredAt ?? other.updatedAt) >
         Date.parse(c.messages.at(-1)?.occurredAt ?? c.updatedAt);
@@ -189,29 +197,31 @@ export function changeCase(caseId: string, actor: string, input: unknown, review
       c.version++;
       c.createdAt = [c.createdAt, other.createdAt].sort()[0];
       c.trace.possibleRelatedCases = c.trace.possibleRelatedCases.filter(
-        (id) => id !== other.caseId && id !== caseId,
+        (id) => id !== other.caseId && id !== keptId,
       );
-      c.trace.guardrailsApplied.push("OPERATOR_VERIFIED_LINK");
+      c.trace.identityLinkStatus = "FORCE_MERGED";
+      c.trace.guardrailsApplied.push("REVIEWER_FORCE_MERGE");
       c.owner = actor;
       c.status = "in_progress";
       (c.history ??= []).push(...(other.history ?? []));
-      note = "Verified identity and merged " + other.caseId + (verification ? " · " + verification : "");
+      note = "Force-merged " + other.caseId;
       for (const a of store.alerts)
         if (a.caseId === other.caseId) {
-          a.caseId = caseId;
-          a.dedupeKey = a.dedupeKey?.replace(other.caseId + "/", caseId + "/");
+          a.caseId = keptId;
+          a.dedupeKey = a.dedupeKey?.replace(other.caseId + "/", keptId + "/");
         }
-      for (const e of store.outbox) if (e.caseId === other.caseId) e.caseId = caseId;
+      for (const e of store.outbox) if (e.caseId === other.caseId) e.caseId = keptId;
       other.status = "closed";
       other.version++;
-      other.resolution = "Merged into " + caseId;
+      other.resolution = "Merged into " + keptId;
       other.messages = [];
       other.history = [{ actor, at: now, note: other.resolution }];
     }
+    prepareCriticalEmail(store, c);
     (c.history ??= []).push({ actor, at: now, note });
     return null;
   });
   if (outcome) return new Response(outcome, { status: 409 });
-  appendAuditLog({ event: "case_change", action, caseId, actor, version });
-  return Response.json({ ok: true });
+  appendAuditLog({ event: "case_change", action: force && action === "merge" ? "force_merge" : action, caseId: keptId, actor, version: keptVersion });
+  return Response.json({ ok: true, caseId: keptId });
 }

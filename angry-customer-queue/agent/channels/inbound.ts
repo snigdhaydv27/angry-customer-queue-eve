@@ -1,3 +1,4 @@
+import { reviewCriticalEmail } from "../lib/critical-email";
 import {previewEnabled,previewRequest} from "../lib/public-preview";
 import { listWork, dispatchWork, importOrder } from "../lib/bridge";
 import { escalate } from "../lib/escalations";
@@ -6,7 +7,7 @@ import { changeCase } from "../lib/workflow";
 import { authorized, demoSession } from "../lib/operator";
 import { defineChannel, GET, POST } from "eve/channels";
 import { call } from "eve/events";
-import { z } from "zod";
+import { seedOrder } from "../lib/demo-orders";
 import {
   dashboardChanges,
   detectProductSpikes,
@@ -22,7 +23,7 @@ import { renderControlRoomHtml } from "../lib/dashboard-html";
 import { acknowledgeAlert, isOperatorRequest, operatorId, operator } from "../lib/operator";
 import { checkResendDelivery } from "../lib/email-transport.mts";
 
-import { inboundSchema, recordIntake, findEvent, alertUrgentCase, type InboundPayload } from "../lib/intake";
+import { prepareCriticalEmail, inboundSchema, recordIntake, findEvent, alertUrgentCase, type InboundPayload } from "../lib/intake";
 
 function formatInboundPrompt(channel: ChannelType, payload: InboundPayload, eventKey: string): string {
   const audience = channel === "instagram" || channel === "x" ? "public" : "private";
@@ -63,86 +64,6 @@ function makeThreadKey(channel: ChannelType, payload: InboundPayload): string {
     identity || crypto.randomUUID(),
     payload.threadId || payload.orderId || null,
   ]);
-}
-
-// Seed ERP orders for unseen conflict scenarios.
-async function seedOrder(request: Request): Promise<Response> {
-  const body = (await request.json()) as {
-    orderId: string;
-    customerName: string;
-    customerEmail?: string;
-    productName: string;
-    productCategory?: string;
-    status?: "processing" | "shipped" | "delayed" | "delivered" | "cancelled";
-    refundStatus?: "none" | "processed";
-    amountInr?: number;
-  };
-  const cleanId = String(body.orderId || "")
-    .trim()
-    .replace(/^#/, "")
-    .trim();
-  if (!cleanId) return Response.json({ error: "orderId required" }, { status: 400 });
-  const email = typeof body.customerEmail === "string" ? body.customerEmail.trim().toLowerCase() : "";
-  if (
-    (body.customerEmail != null && typeof body.customerEmail !== "string") ||
-    (email && !z.email().safeParse(email).success)
-  ) {
-    return Response.json({ error: "Enter a valid customer email." }, { status: 400 });
-  }
-
-  if (body.amountInr != null && (!Number.isFinite(body.amountInr) || body.amountInr < 0))
-    return Response.json({ error: "Invalid paid amount." }, { status: 400 });
-  const record = updateStore((store) => {
-    const existingIdx = store.orders.findIndex((o) => o.orderId === cleanId);
-    const prior = store.orders[existingIdx];
-    if (
-      prior &&
-      (prior.refund?.status === "processed" ||
-        prior.refund?.status === "initiated" ||
-        store.cases.some((c) => c.orderId === cleanId))
-    )
-      return null;
-    const record = {
-      orderId: cleanId,
-      customerName: body.customerName || "Custom Customer",
-      customerEmail: email || store.orders[existingIdx]?.customerEmail || `customer.${cleanId}@example.com`,
-      customerPhone: "+91-98000-00000",
-      productName: body.productName || "Home Appliance",
-      productCategory: body.productCategory || "other",
-      amountInr: body.amountInr ?? 2999,
-      orderDate: new Date().toISOString().slice(0, 10),
-      status: body.status || "delayed",
-      deliveryEta: body.status === "delayed" ? "Delayed 48h at regional hub" : null,
-      refund:
-        body.refundStatus === "processed"
-          ? {
-              status: "processed" as const,
-              amountInr: body.amountInr ?? 2999,
-              processedDate: new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10),
-              utr: `UTR-SEED-${cleanId}`,
-              method: "UPI / Razorpay Gateway",
-              note: "Refund already settled in gateway.",
-            }
-          : {
-              status: "none" as const,
-              amountInr: 0,
-              processedDate: null,
-              utr: null,
-              method: null,
-              note: "No refund initiated yet.",
-            },
-    };
-
-    if (existingIdx >= 0) store.orders[existingIdx] = record;
-    else store.orders.push(record);
-    return record;
-  });
-  if (!record)
-    return Response.json(
-      { error: "Referenced or refunded orders cannot be replaced. Choose a new order number." },
-      { status: 409 },
-    );
-  return Response.json({ ok: true, order: record });
 }
 
 function resetDemo(): Response {
@@ -262,9 +183,20 @@ export default defineChannel({
       const history = Number(params.get("history") ?? 0);
       if (!Number.isSafeInteger(since) || !Number.isSafeInteger(history) || history < 0)
         return new Response("Invalid cursor", { status: 400 });
+      // Include open critical cases created before editable drafts were introduced.
+      if (since === -1) updateStore(store => {
+        for (const c of store.cases) prepareCriticalEmail(store, c);
+      }, { tokens: ["active"] });
       const data = dashboardChanges(since, history);
       return data
-        ? Response.json(data, { headers: { "Cache-Control": "no-store" } })
+        ? Response.json({
+            ...data,
+            approvalAccess: {
+              actor: operatorId(request, requestIp),
+              review: authorized(request, requestIp, "review"),
+              finance: authorized(request, requestIp, "finance"),
+            },
+          }, { headers: { "Cache-Control": "no-store" } })
         : new Response(null, { status: 204 });
     }),
     // Live JSON snapshot of prioritized queue, alerts, outbox, and emerging defect spikes
@@ -293,7 +225,12 @@ export default defineChannel({
       async (request, { requestIp, params, from }) => {
         if (!isOperatorRequest(request, requestIp))
           return new Response("Operator access required", { status: 403 });
-        const { decision } = await request.json();
+        const input = await request.json().catch(() => null);
+        if (params.sessionId === "critical-email") {
+          if (!authorized(request, requestIp, "review")) return new Response("Reviewer required", { status: 403 });
+          return reviewCriticalEmail(params.interactionId, operatorId(request, requestIp)!, input);
+        }
+        const decision = input?.decision;
         if (decision !== "approve" && decision !== "deny")
           return new Response("Choose approve or deny", { status: 400 });
         const store = loadStore();
@@ -435,10 +372,13 @@ export default defineChannel({
     // Use one POST pattern so Eve can route both demo controls and inbound complaints.
     POST("/eve/v1/inbound/:channel", async (request, { from, params, resolveSession, requestIp }) => {
       const control = params.channel === "orders" || params.channel === "reset";
-      if (!authorized(request, requestIp, control ? "admin" : "intake"))
+      if (!authorized(request, requestIp, control ? "demoControl" : "intake"))
         return new Response("Access denied", { status: 403 });
       if (control && process.env.SUPPORT_DEMO_MODE !== "1") return new Response("Demo only", { status: 403 });
-      if (params.channel === "orders") return seedOrder(request);
+      if (params.channel === "orders") {
+        const result = seedOrder(await request.json().catch(() => null), !authorized(request, requestIp, "admin"));
+        return result instanceof Response ? result : Response.json(result);
+      }
       if (params.channel === "reset") return resetDemo();
 
       const channel = params.channel as ChannelType;
@@ -468,6 +408,7 @@ export default defineChannel({
         return Response.json({ error: "Event ID already used for different content." }, { status: 409 });
       const ack = {
         caseId: c.caseId,
+        autoMergeReason: !duplicate && isOperatorRequest(request, requestIp) ? m.autoMergeReason : undefined,
         eventKey: m.eventKey,
         sourceEventId: sourceId,
         customerReply: c.legalHold || m.channel !== "webchat" ? undefined : m.customerReply,

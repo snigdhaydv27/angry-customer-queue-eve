@@ -1,3 +1,4 @@
+import { matchesBuyer } from "../lib/order-identity";
 import {
   normalizeDefect,
   refundRequested,
@@ -12,7 +13,7 @@ import { z } from "zod";
 import { appendAuditLog, updateStore, type InstagramReach, readStore } from "../lib/store";
 import { computeDeterministicPriority } from "../lib/priority";
 import { callStoreOps } from "../lib/store-ops-client";
-import { alertUrgentCase, eventKeyFromTurn, findEvent } from "../lib/intake";
+import { prepareCriticalEmail, alertUrgentCase, eventKeyFromTurn, findEvent } from "../lib/intake";
 
 export default defineTool({
   description:
@@ -154,7 +155,7 @@ export default defineTool({
         const order = store.orders.find(
           (o) =>
             o.orderId === v?.orderId &&
-            o.customerEmail.toLowerCase() === m.senderEmail &&
+            matchesBuyer(o, m.senderEmail, m.senderName) &&
             (!m.orderIdHint || m.orderIdHint === o.orderId),
         );
         if (
@@ -244,8 +245,7 @@ export default defineTool({
             toneVsRiskOverride: input.toneVsRiskOverride ?? null,
             recordVerification: v?.status ?? "NOT_FOUND",
             recordSummary: v?.summary ?? "No ERP evidence recorded.",
-            identityLinkStatus:
-              c.messages.length > 1 ? "AUTO_MERGED" : links.size ? "SOFT_LINK_SUGGESTED" : "NEW_CASE",
+            identityLinkStatus: c.trace.identityLinkStatus,
             possibleRelatedCases: [...links],
             guardrailsApplied: preserve
               ? [...c.trace.guardrailsApplied, "OPEN_ESCALATION_PRESERVED"]
@@ -261,6 +261,7 @@ export default defineTool({
         if (c.legalHold)
           c.trace.guardrailsApplied = [...new Set([...c.trace.guardrailsApplied, "LEGAL_HARD_SILENCE"])];
         c.updatedAt = new Date().toISOString();
+        prepareCriticalEmail(store, c);
         return { c, m, latest };
       },
       { tokens: ["event:" + eventKey] },

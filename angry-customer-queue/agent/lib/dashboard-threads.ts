@@ -81,7 +81,8 @@ function comment(author, avatar, kind) {
 
 function startThread(payload) {
   const thread = element("article","thread");
-  const customer = comment(payload.senderName, Array.from(payload.senderName)[0].toUpperCase(),"customer");
+  const name = payload.senderName || "Anonymous Buyer";
+  const customer = comment(name, Array.from(name)[0].toUpperCase(),"customer");
   const names = {webchat:"Website chat",instagram:"Instagram",email:"Email",x:"X"};
   customer.byline.insertBefore(element("span","channel",names[payload.channel] || payload.channel),customer.time);
   customer.body.append(element("div","message",payload.text));
@@ -112,7 +113,8 @@ function finishThread(view, data) {
   };
   const info = states[data.status] || ["Submitted","Check the queue for updates."];
   view.state.dataset.state = data.status;
-  view.state.textContent = info[0];
+  if(data.autoMergeReason) view.merge = "Auto-merged into " + data.caseId + " · " + data.autoMergeReason;
+  view.state.textContent = view.merge ? view.merge + " · " + info[0] : info[0];
   view.reply.classList.toggle("error",data.status === "failed");
   const now = new Date();
   view.time.dateTime = now.toISOString();

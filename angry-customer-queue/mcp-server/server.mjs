@@ -85,7 +85,8 @@ async function executeTool(name, args = {}) {
   }
   if (name === "mcp_get_order_and_refund") {
     const cleanId = args.orderId ? String(args.orderId).replace(/^#/, "").trim() : null;
-    const matches = readStore((s) => s.orders).filter(
+    const orders = readStore((s) => s.orders);
+    const matches = orders.filter(
       (o) =>
         args.email &&
         (!cleanId || o.orderId === cleanId) &&
@@ -93,7 +94,7 @@ async function executeTool(name, args = {}) {
     );
     return matches.length === 1
       ? matches[0]
-      : { found: false, message: "No unique order found. Confirm the order number." };
+      : { found: false, identityMismatch: Boolean(cleanId && args.email && orders.some(o => o.orderId === cleanId)), message: "No unique order found. Confirm the order number." };
   }
   if (name === "mcp_list_prioritized_queue") {
     return sortCasesByPriority(readStore((s) => s.cases, { tokens: ["active"] }).filter(isActive));

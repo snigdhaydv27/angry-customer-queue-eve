@@ -145,7 +145,14 @@ try {
     operatorHeaders.cookie = cookie.split(";")[0];
     operatorHeaders["x-support-operator"] = "local-demo";
     const headers = { ...operatorHeaders, "sec-fetch-site": "same-origin" };
-    assert.equal((await action("reset")).status, 403);
+    assert.ok(dashboard.includes('onclick="resetDemo()"'));
+    assert.ok(dashboard.includes('data-view="orders"'));
+    const localOrder = { orderId: "DEMO-17", customerName: "Demo Buyer", customerEmail: "demo@example.com" };
+    assert.equal((await action("orders", localOrder)).status, 200);
+    assert.equal((await action("orders", localOrder)).status, 409);
+    assert.equal((await action("reset")).status, 200);
+    assert.equal((await action("orders", localOrder)).status, 200);
+    assert.equal((await action("orders", { ...localOrder, orderId: "87904" })).status, 409);
     assert.equal((await fetch(inbound + "queue", { headers })).status, 200);
     assert.equal((await fetch(inbound + "approvals", { headers })).status, 200);
     assert.equal(
@@ -209,7 +216,7 @@ try {
         .customerReply,
       receipt.customerReply,
     );
-    console.log("PASS · Demo intake works without key entry and reset stays restricted.");
+    console.log("PASS · Demo reset clears temporary orders, preserves presets and supports keyless intake.");
   } else if (live) {
     const receipt = await send("webchat", {
       senderName: "Synthetic demo",
@@ -281,6 +288,23 @@ try {
       "demo_outbox",
     );
     assert.equal(safetyAlert.deliveredToEmail, false);
+    const mailDraft = (await approvals()).find(a => a.caseId === safety.caseId && a.tool === "critical_customer_email");
+    assert.equal(mailDraft.review.toEmail, "judge-safety@example.com");
+    const mailPath = "approvals/critical-email/" + mailDraft.interactionId;
+    const edit = { subject: "Edited safety subject", body: "Reviewed guidance for this case.", toEmail: "other@example.com" };
+    assert.equal((await action(mailPath, { ...edit, decision: "save", draftVersion: 1 })).status, 200);
+    assert.equal((await queue()).outbox.some(m => m.category === "customer_reply"), false);
+    assert.equal((await action(mailPath, { ...edit, decision: "approve", draftVersion: 1 })).status, 409);
+    const approveMail = () => action(mailPath, { ...edit, decision: "approve", draftVersion: 2 });
+    const results = await Promise.all([approveMail(), approveMail()]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+    const replies = (await queue()).outbox.filter(m => m.category === "customer_reply" && m.caseId === safety.caseId);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].to, mailDraft.review.toEmail);
+    assert.equal(replies[0].subject, edit.subject);
+    assert.equal(replies[0].body, edit.body);
+    assert.equal(replies[0].status, "demo_outbox");
+    console.log("PASS - Critical mail requires approval, locks the recipient and prevents double dispatch.");
     console.log("PASS · Safety outranks viral reach while Eve is parked for a public reply.");
 
     await send("webchat", {
@@ -359,7 +383,7 @@ try {
       orderId: "88213",
       text: "Please update me on my order.",
     });
-    await send("webchat", {
+    const autoMerged = await send("webchat", {
       senderName: "Arun Prakash",
       senderEmail: "arun.prakash@example.com",
       orderId: "88213",
@@ -367,6 +391,9 @@ try {
     });
     const matching = (await queue()).cases.filter((entry) => entry.orderId === "88213");
     assert.equal(matching.length, 1);
+    assert.equal(autoMerged.caseId, matching[0].caseId);
+    assert.equal(autoMerged.autoMergeReason, "Same order ID and email");
+    assert.equal(matching[0].trace.identityLinkStatus, "AUTO_MERGED");
     assert.equal(matching[0].activeIntent, "cancel_refund");
     assert.ok(readFileSync(path.join(data, "audit.jsonl"), "utf8").includes('"source":"store_ops_mcp"'));
     console.log("PASS · MCP ERP lookup and cross-channel intent consolidation.");
@@ -404,16 +431,26 @@ try {
     assert.equal(matched?.trace.recordVerification, "VERIFIED_MATCH");
     assert.equal(unmatched?.orderId, null);
     assert.equal(unmatched?.trace.recordVerification, "NOT_FOUND");
+    assert.match(unmatched.trace.recordSummary, /identity mismatch/i);
     console.log(
       "PASS · Custom ERP emails persist and verify against complaints with matching order IDs and emails.",
     );
 
-    await send("instagram", {
+    const publicUpdate = await send("instagram", {
       senderName: "Judge creator",
       senderHandle: "@judge.creator",
       followers: 12000,
       text: "Update for the same complaint. The blender arrived.",
     });
+    assert.notEqual(publicUpdate.caseId, draft.caseId, "A shared handle must not auto-merge cases.");
+    const publicCases = (await queue()).cases;
+    const reviewed = await action("cases/" + draft.caseId + "/change", {
+      action: "merge", force: true,
+      version: publicCases.find(c => c.caseId === draft.caseId).version,
+      value: publicUpdate.caseId,
+      otherVersion: publicCases.find(c => c.caseId === publicUpdate.caseId).version,
+    });
+    assert.equal(reviewed.status, 200);
     assert.equal((await action(draftRoute, { decision: "approve" })).status, 409);
     await until(
       approvals,
@@ -508,6 +545,15 @@ try {
     assert.ok(byEmail.some((c) => c.orderId === order.orderId && c.activeIntent !== "cancel_refund"));
     assert.ok(byEmail.some((c) => c.orderId === secondOrder.orderId && c.activeIntent === "cancel_refund"));
 
+    const wrongName = await send("webchat", {
+      senderName: "Different Buyer", senderEmail: "buyer@example.com",
+      orderId: order.orderId, text: "Please update my blender order.",
+    });
+    const mismatch = (await queue()).cases.find(c => c.caseId === wrongName.caseId);
+    assert.notEqual(mismatch.caseId, matched.caseId);
+    assert.equal(mismatch.orderId, null);
+    assert.match(mismatch.trace.recordSummary, /identity mismatch/i);
+    assert.equal(mismatch.messages.at(-1).verification.orderId, undefined);
     const simple = await send("webchat", {
       senderName: "Remote buyer",
       senderEmail: "remote@example.com",

@@ -1,8 +1,10 @@
+import { queueCriticalEmail } from "./critical-email";
+import { namesConflict } from "./order-identity";
 import type { ToolContext } from "eve/tools";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { updateStore, type StoreState, type SupportCase, type ChannelType, type CaseMessage } from "./store";
-import { intakeSignals, productOf, routineTracking, languageOf } from "./signals";
+import { intakeSignals, routineTracking, languageOf } from "./signals";
 import { escalate } from "./escalations";
 
 export const inboundSchema = z.object({
@@ -60,83 +62,26 @@ export function safetyAdvice(text: string, language = "") {
   return "Please stop using the appliance and keep everyone away from it. If anyone is in immediate danger, contact local emergency services.";
 }
 
-export function findCase(
-  store: StoreState,
-  channel: ChannelType,
-  email: string | null,
-  handle: string | null,
-  orderHint: string | null,
-  payload?: InboundPayload,
-) {
-  const candidates = store.cases.filter(
-    (c) =>
-      c.status !== "closed" &&
-      c.status !== "auto_resolved" &&
-      (email
-        ? c.customerEmail?.trim().toLowerCase() === email
-        : !handle && channel === "webchat" && payload?.threadId && !c.customerEmail
-          ? c.messages.some(
-              (m) => m.channel === channel && m.threadId === payload.threadId && !m.senderHandle,
-            )
-          : handle &&
-            c.messages.some(
-              (m) => m.channel === channel && m.senderHandle?.toLowerCase().replace(/^@/, "") === handle,
-            )),
+// Never use an order inferred from an email-only ERP lookup as a merge key.
+function explicitOrder(text: string, field?: string) {
+  const ids = new Set(Array.from(text.matchAll(/\border\s*#\s*([\w.-]*[\w-])(?![\w-])/gi), match => match[1]));
+  if (field) ids.add(field.trim().replace(/^#/, ""));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+function findCase(store: StoreState, email: string | null, orderId: string | null, name?: string) {
+  if (!email || !orderId) return;
+  const matches = store.cases.filter(c =>
+    c.status !== "closed" && c.status !== "auto_resolved" &&
+    c.customerEmail?.trim().toLowerCase() === email &&
+    !namesConflict(c.customerName, name) &&
+    (!c.orderId || c.orderId === orderId) &&
+    c.messages.some(m =>
+      m.audience === "private" && m.senderEmail?.trim().toLowerCase() === email &&
+      explicitOrder(m.text, m.orderIdHint) === orderId
+    )
   );
-  if (!payload) return;
-  const newRisk = intakeSignals(payload.text, payload.senderName, payload.attachmentName);
-  const unrelated = (c: SupportCase) =>
-    (c.tierRank === 0 || c.priorityTier === "P1_FRAUD") &&
-    !Object.values(newRisk).some(Boolean) &&
-    /\b(?:invoice|receipt|bill|deliver\w*|shipment|parcel|track\w*|warranty|manual|address)\b/i.test(
-      payload.text,
-    );
-  const compatible = candidates.filter(
-    (c) =>
-      !unrelated(c) &&
-      (!orderHint ||
-        (c.orderId
-          ? c.orderId === orderHint
-          : !c.messages.some((m) => m.orderIdHint && m.orderIdHint !== orderHint))),
-  );
-  if (payload.threadId) {
-    const same = compatible.filter((c) =>
-      c.messages.some((m) => m.channel === channel && m.threadId === payload.threadId),
-    );
-    if (same.length || !orderHint) return same.length === 1 ? same[0] : undefined;
-  }
-  if (orderHint) {
-    const same = compatible.filter(
-      (c) => c.orderId === orderHint || c.messages.some((m) => m.orderIdHint === orderHint),
-    );
-    return same.length === 1 ? same[0] : undefined;
-  }
-  if (candidates.length !== 1) return;
-  const c = candidates[0],
-    last = c.messages.at(-1);
-  if (
-    !last ||
-    Math.abs(
-      Date.parse(payload.occurredAt ?? new Date().toISOString()) -
-        Date.parse(last.occurredAt ?? last.receivedAt),
-    ) >
-      6 * 3600000
-  )
-    return;
-  const product = productOf(payload.text);
-  const prior = productOf(last.text) ?? c.productCategory;
-  if (product && prior && product !== prior) return;
-  const followup =
-    /\b(?:follow.?up|following up|same (?:complaint|issue|order)|forget it|any news (?:on|about)|cancel (?:it|the order|my order))\b/i.test(
-      payload.text,
-    );
-  if (c.tierRank === 0 && /deliver|shipment|parcel/i.test(payload.text)) return;
-  if (
-    !unrelated(c) &&
-    (followup || /^(?:can you |please )?(?:update me|any update|anyone there)[?.! ]*$/i.test(payload.text))
-  )
-    return c;
-  return;
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function recordIntake(
@@ -179,13 +124,10 @@ export function recordIntake(
       const publicChannel = channel === "instagram" || channel === "x";
       const email = publicChannel ? null : (payload.senderEmail?.trim().toLowerCase() ?? null);
       const handle = payload.senderHandle?.toLowerCase().replace(/^@/, "") ?? null;
-      const hint =
-        payload.orderId?.replace(/^#/, "").trim() ||
-        /\border\s*#\s*([0-9]+)\b/i.exec(payload.text)?.[1] ||
-        null;
+      const hint = explicitOrder(payload.text, payload.orderId);
       const incident = intakeSignals(payload.text, payload.senderName, payload.attachmentName);
       const { safety: hazard, legal, fraud } = incident;
-      let c = findCase(store, channel, email, handle, hint, payload);
+      let c = findCase(store, email, hint, payload.senderName);
       const tracking = routineTracking(payload.text);
       const m: CaseMessage = {
         id: randomUUID(),
@@ -253,6 +195,8 @@ export function recordIntake(
         if (related.length) c.trace.identityLinkStatus = "SOFT_LINK_SUGGESTED";
         store.cases.push(c);
       } else {
+        m.autoMergeReason = "Same order ID and email";
+        c.trace.identityLinkStatus = "AUTO_MERGED";
         c.version++;
         c.updatedAt = now;
         if (c.status === "auto_resolved") c.status = "open";
@@ -313,10 +257,18 @@ export function recordIntake(
       c.messages.sort(
         (a, b) => Date.parse(a.occurredAt ?? a.receivedAt) - Date.parse(b.occurredAt ?? b.receivedAt),
       );
+      prepareCriticalEmail(store, c);
       return { duplicate: false, conflict: false, c, m };
     },
     { tokens },
   );
+}
+
+export function prepareCriticalEmail(store: StoreState, c: SupportCase) {
+  if (c.tierRank !== 0) return;
+  if (c.legalHold || c.priorityTier === "P0_LEGAL") return queueCriticalEmail(store, c, "");
+  const hazard = c.messages.slice().reverse().find(m => m.incident?.safety);
+  if (hazard) queueCriticalEmail(store, c, safetyAdvice(hazard.text, c.trace.languageDetected));
 }
 
 export async function alertUrgentCase(c: SupportCase, m = c.messages.at(-1)) {

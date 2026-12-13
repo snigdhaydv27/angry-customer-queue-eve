@@ -1,4 +1,11 @@
-# QueueGuard AI · The Angry Customer Queue
+# The Angry Customer Queue
+
+**Team Name** · Error_404<br>
+**Team Members** · Aditya Rai and Snigdha Kumar<br>
+**College Name** · National Institute Of Technology Patna
+
+**Live Deployed Link** · [https://angry-customer-queue-eve.vercel.app](https://angry-customer-queue-eve.vercel.app)<br>
+**Demo Video Explanation Link** · .......
 
 **Problem 22 · Support Control Room · Eve + Gemini**
 
@@ -70,9 +77,19 @@ Start with individual cases in **Sample complaints**. Open **Priority queue** af
 
 **Managing a case.** Use **Claim**, **Transfer** and **Resolve** to manage ownership. Claiming a case leaves individual alerts unacknowledged. Use **Show resolved** to find a case to reopen.
 
-**Merging duplicates.** Open the case you want to keep and select **Merge**. Enter another active case ID or order ID. If several other cases share an order, choose the exact case ID. Verify both identities privately before confirming. An unknown ID shows an error. Conflicting order references block the merge.
+**Critical email drafts.** Try the Lakshmi preset. A P0 safety case with a private email creates a customer draft under **Email outbox → Awaiting approval**, in the case and in **Approvals**. A legal hold creates an internal follow-up for Legal only. Safety cases without a private email route the follow-up to Field Safety. Choose **Review & edit email** to edit the subject and message, then **Save draft**, **Deny** or **Approve & send**. Saving does not send. Approval sends the reviewed text to the original address and opens **Email outbox**. Demos simulate delivery. Live delivery requires a configured email provider. Legal holds block customer contact. Immediate private chat guidance and internal safety alerts continue independently.
 
-**Optional admin demo.** With a named admin account in demo mode, open **Demo orders**, create a fictional purchase and submit a complaint with the same private email and order number. Compare the result with a different email. **Reset store** replaces the local cases, orders and approvals with the original demo records. These controls are unavailable in the keyless demo.
+**Automatic merging.** Both complaints must explicitly include the same order ID and private email. A shared thread, handle, follow-up message or order inferred from email alone cannot trigger a merge. When one active case matches and names do not conflict, the second message shows **Auto-merged** with the case ID and reason. The case history labels each automatically grouped message. Grouping alone does not verify ownership.
+
+**Force merge.** Open either case, select **Force merge** and enter the other active case ID or order ID. If several cases match, use the exact case ID. Reviewers must confirm the identities before combining histories. If only one case has a linked order, that case stays open. For conflicting private identities, the other complaint must reference the same order or match the verified buyer’s name. Different order IDs are blocked. The decision log records the merge and prior approvals become stale.
+
+### Test a fictional order and buyer identity
+
+1. Open **Demo orders** in the public preview, local demo or an admin demo session. Save `TEST-42` for Asha Das with `asha@example.com`. Use fictional data only.
+2. Choose **Raise complaint for #TEST-42**, enter “My order is late” and submit. Open the case in the queue to see **VERIFIED MATCH**.
+3. Repeat with a different email, then with the original email and a different name. Each mismatch stays unlinked. The assessment shows **NOT FOUND** with “Order identity mismatch”. Try an unsaved ID to see “No unique order found”.
+
+The check compares the private email and any supplied name, ignoring case and extra spaces. A public handle alone cannot verify ownership. These are record comparisons, not proof that the sender controls the email account. **Reset store** clears temporary orders, complaints and approvals and restores the sample data. In the public preview this affects only the current tab. In team demos only admins can reset the store.
 
 ### Two example conversations
 
@@ -86,7 +103,7 @@ These illustrate expected handling. Live wording can vary.
 
 > **Buyer · email** — “Order #88213 is late. Please update me.”
 >
-> **Buyer · follow-up** — “Forget it. Cancel the order and refund me.”
+> **Buyer · follow-up with the same email and order ID #88213** — “Forget it. Cancel the order and refund me.”
 >
 > **Operator view** — Retain both messages, retire the earlier draft and review the new request against the order record. No refund is promised.
 
@@ -190,7 +207,7 @@ For delayed web chat guidance, poll `GET /eve/v1/inbound/replies/{eventKey}`. Th
 ### Troubleshooting
 
 - **The dashboard asks for a key.** For the keyless demo, start both services with `npm run dev`, leave operator and adapter credentials blank and open the direct 127.0.0.1 dashboard link. In team mode, use your assigned key.
-- **Merge cannot find an order.** Search for the other active case, such as `CASE-1002`. An order that exists only in purchase records has no complaint history to merge.
+- **Force merge cannot find an order.** Search for the other active case, such as `CASE-1002`. An order that exists only in purchase records has no complaint history to merge.
 - **The complaint was accepted but no answer appeared.** Inspect the saved case and **Conversations**. Acceptance confirms intake. If model work failed, assign the case for human review.
 - **The provider returned 429.** One complaint may trigger several model steps or retries. Check the active provider and model. [Request pacing](agent/lib/request-budget.ts) can slow local calls but cannot increase provider quotas.
 - **The dashboard is unavailable.** Check both startup messages and the URL printed by the runner. Direct Gemini does not replace a stopped Eve server.

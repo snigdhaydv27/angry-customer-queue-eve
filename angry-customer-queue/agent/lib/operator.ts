@@ -107,7 +107,7 @@ export function demoSession(request: Request, ip: string | null) {
   };
 }
 
-export type Capability = "read" | "intake" | "review" | "finance" | "admin";
+export type Capability = "read" | "intake" | "review" | "finance" | "admin" | "demoControl";
 export function authorized(request: Request, ip: string | null, capability: Capability) {
   if (!validRequest(request)) return false;
   const key = request.headers.get("x-support-operator");
@@ -117,7 +117,7 @@ export function authorized(request: Request, ip: string | null, capability: Capa
   const actor = operatorId(request, ip);
   if (!actor) return false;
   if (actor.startsWith("Demo-") && localDemoToken(request, ip))
-    return ["read", "intake", "review"].includes(capability);
+    return ["read", "intake", "review", "demoControl"].includes(capability);
   if (!process.env.SUPPORT_OPERATOR_KEYS) return capability === "read" || capability === "intake";
   const roles = JSON.parse(process.env.SUPPORT_OPERATOR_ROLES || "{}") as Record<string, string>;
   const role = Object.hasOwn(roles, actor) ? roles[actor] : "agent";

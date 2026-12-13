@@ -1,3 +1,4 @@
+import { matchesBuyer, mismatchSummary, missingIdentity, unknownOrder } from "../lib/order-identity";
 import { refundRequested } from "../lib/signals";
 import { eventKeyFromTurn, findEvent } from "../lib/intake";
 import { defineTool } from "eve/tools";
@@ -9,7 +10,7 @@ export default defineTool({
   description:
     "Verify a customer's order, delivery status, assigned technician, and refund UTR settlement records against company ERP data. Returns VERIFIED_MATCH, CONFLICT_DETECTED, or NOT_FOUND.",
   inputSchema: z.object({
-    orderId: z.string().nullable().optional().describe("Numeric order ID without # (e.g. '88213')"),
+    orderId: z.string().nullable().optional().describe("Order ID without # (e.g. '88213')"),
     customerEmail: z.string().nullable().optional(),
     customerName: z.string().nullable().optional(),
     customerClaimAboutRefund: z
@@ -30,6 +31,7 @@ export default defineTool({
     const cleanId = orderId?.replace(/^#/, "").trim();
     const email = customerEmail?.trim().toLowerCase();
     let order: OrderRecord | undefined;
+    let mismatch = false;
     let source = "store_ops_mcp";
     function evidence(status: TriageTrace["recordVerification"], summary: string) {
       if (key)
@@ -52,23 +54,22 @@ export default defineTool({
       source = "missing_customer_identity";
     } else {
       try {
-        const result = await callStoreOps<OrderRecord | { found: false }>("mcp_get_order_and_refund", {
+        const result = await callStoreOps<OrderRecord | { found: false; identityMismatch?: boolean }>("mcp_get_order_and_refund", {
           orderId: cleanId,
           email,
         });
-        if (
-          "orderId" in result &&
-          result.customerEmail.toLowerCase() === email &&
-          (!cleanId || result.orderId === cleanId)
-        )
-          order = result;
+        if ("orderId" in result) {
+          if ((!cleanId || result.orderId === cleanId) && matchesBuyer(result, email, inbound.m.senderName))
+            order = result;
+          else mismatch = true;
+        } else mismatch = !!result.identityMismatch;
       } catch {
         return evidence("UNAVAILABLE", "ERP unavailable. A human must verify the record.");
       }
       appendAuditLog({ event: "erp_lookup", source, outcome: order ? "found" : "not_found" });
     }
 
-    if (!order) return evidence("NOT_FOUND", "No unique order matches the customer identifiers.");
+    if (!order) return evidence("NOT_FOUND", !email ? missingIdentity : mismatch ? mismatchSummary : unknownOrder);
     if (customerClaimAboutRefund && order.refund?.status === "processed") {
       return evidence(
         "CONFLICT_DETECTED",

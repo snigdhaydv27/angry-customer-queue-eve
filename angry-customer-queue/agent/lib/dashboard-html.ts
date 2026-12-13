@@ -22,18 +22,18 @@ export function renderControlRoomHtml(demoMode = false, showDemoAdmin = false, p
 <button data-view="outboxPanel" data-icon="mail">Email outbox</button>
 <small>Demo tools</small>
 <button data-view="samples" data-icon="grid">Sample complaints</button>
-${!showDemoAdmin ? "" : '<button data-view="orders" data-icon="box">Demo orders</button>'}
+${!showDemoAdmin && !demoMode ? "" : '<button data-view="orders" data-icon="box">Demo orders</button>'}
 ${preview ? "" : `<small>Schedules</small>
 <button data-icon="clock" onclick="triggerSchedule('sla-sweep')">Run SLA sweep</button>
 <button data-icon="shield" onclick="triggerSchedule('p0-acknowledgement')">Check P0 alerts</button>
 <button data-icon="chart" onclick="triggerSchedule('daily-product-digest')">Run EOD digest</button>`}
 </nav>
-${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset store</button>'}
+${!showDemoAdmin && !demoMode ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset store</button>'}
 <footer><span class="avatar">SL</span><div><b>Support Lead</b><div class="meta">Customer support</div></div></footer>
 </aside>
 <button id="shade" aria-label="Close navigation" onclick="toggleRail()"></button>
 <main id="operations">
-<header><button id="menu" aria-label="Toggle navigation" onclick="toggleRail()" data-icon="panel"></button><div class="crumb"><strong><span>QueueGuard AI · </span>Support Control Room</strong><div>Urgency over anger. Risk over arrival time.</div></div><b id="crumb">Priority queue</b><time id="date"></time><span id="live">Connecting</span><button data-icon="refresh" aria-label="Refresh queue" onclick="refresh()"></button></header>
+<header><button id="menu" aria-label="Toggle navigation" onclick="toggleRail()" data-icon="panel"></button><div class="crumb"><strong><span>QueueGuard AI · </span>Support Control Room</strong><div>Urgency over anger. Risk over arrival time.</div></div><b id="crumb">Priority queue</b><time id="date"></time><span id="live">Connecting</span></header>
 <div class="page">${preview ? '<div class="sub">Public demo · Rule-based triage with fictional orders. No Gemini calls or external actions. Use fictional details. Reload to reset.</div>' : ""}
 <div class="title"><h1 id="heading">Priority queue</h1><button id="morningBatch" data-icon="play" onclick="fireAllMorningQueue()">Run morning queue</button><button class="primary" data-icon="plus" onclick="openCompose()">New complaint</button></div>
 <section id="casesPanel" class="view">
@@ -83,7 +83,7 @@ ${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset s
         </div>
         <label for="o_email">Customer email</label>
         <input id="o_email" type="email" placeholder="rohan@example.com" aria-describedby="o_email_help" />
-        <p class="sub" id="o_email_help">Use the same email on the complaint. Leave this blank to use the demo order’s default email.</p>
+        <p class="sub" id="o_email_help">Use fictional details. Leave email blank to generate one. After saving, try the same name and email, then change one to test a mismatch.</p>
         <div class="row">
           <div><label for="o_prod">Product</label><input id="o_prod" placeholder="CrispPro Air Fryer" /></div>
           <div><label for="o_status">Status</label>
@@ -104,25 +104,39 @@ ${!showDemoAdmin ? "" : '<button onclick="resetDemo()" data-icon="reset">Reset s
           <div><label for="o_amt">Amount (₹)</label><input id="o_amt" type="number" value="4999" /></div>
         </div>
         <button id="saveTestOrder" class="submit" onclick="seedOrder()">Save test order</button>
+        <button id="tryOrder" class="submit" hidden>Raise complaint for saved order</button>
         <p id="seedOrderError" class="form-error" role="alert" hidden></p>
         </div>
       </section>
 </div></main>
+<dialog id="emailDialog" aria-labelledby="emailTitle">
+  <form id="emailForm" class="scroll-area">
+    <h2 id="emailTitle">Review critical email</h2>
+    <p id="emailTo" class="meta"></p>
+    <label for="emailSubject">Subject</label>
+    <input id="emailSubject" required maxlength="200">
+    <label for="emailBody">Message</label>
+    <textarea id="emailBody" rows="10" required maxlength="10000"></textarea>
+    <p id="emailError" class="form-error" role="alert"></p>
+    <div class="email-actions">
+      <button type="button" id="emailCancel">Cancel</button>
+      <button type="submit" value="deny" formnovalidate>Deny</button>
+      <button type="submit" value="save">Save draft</button>
+      <button type="submit" class="primary" value="approve">Approve &amp; send</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="mergeDialog" aria-labelledby="mergeTitle">
   <form id="mergeForm">
-    <h2 id="mergeTitle">Merge cases</h2>
+    <h2 id="mergeTitle">Force merge</h2>
     <p id="mergeDestination"></p>
     <label for="mergeLookup">Other active case ID or order ID</label>
     <input id="mergeLookup" list="mergeOptions" placeholder="CASE-1002 or #88213" autocomplete="off" aria-describedby="mergeMatch" autofocus>
     <datalist id="mergeOptions"></datalist>
     <p id="mergeMatch" role="status"></p>
-    <div id="mergeReference" hidden>
-      <label for="mergeProof">Private verification reference (6–200 characters)</label>
-      <input id="mergeProof" maxlength="200" autocomplete="off" placeholder="Do not enter passwords or codes">
-    </div>
     <label id="mergeConsent" hidden><input type="checkbox" id="mergeVerified"> I verified both identities privately. I understand pending approvals will become stale.</label>
     <p id="mergeError" class="form-error" role="alert"></p>
-    <div class="merge-actions"><button type="button" id="mergeCancel">Cancel</button><button class="primary" id="mergeSubmit">Merge cases</button></div>
+    <div class="merge-actions"><button type="button" id="mergeCancel">Cancel</button><button class="primary" id="mergeSubmit">Force merge</button></div>
   </form>
 </dialog>
 <dialog id="composer"><button class="close" onclick="this.closest('dialog').close()" aria-label="Close">×</button>
@@ -189,7 +203,7 @@ const icons={
  shield:"M12 2l9 4v5q0 7-9 11-9-4-9-11V6z M12 8v4m0 3v.5",
  chart:"M3 3v18h18 M8 16v-4m5 4V5m5 11V9",
  reset:"M3 10a9 9 0 1 1 2 8 M3 4v6h6",
- panel:"M2 4h20v16H2zM9 4v16", refresh:"M3 10a9 9 0 0 1 17-3 M20 2v6h-6 M21 14a9 9 0 0 1-17 3 M4 22v-6h6",
+ panel:"M2 4h20v16H2zM9 4v16",
  play:"M6 4l13 8-13 8z",plus:"M12 4v16M4 12h16",
  alert:"M10 4q2-3 4 0l8 15q1 2-2 2H4q-3 0-2-2zM12 9v4m0 4v.2",
  search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
@@ -255,7 +269,8 @@ function renderCases(){
  if(list.dataset.html!==html){list.innerHTML=html;list.dataset.html=html}
  const c=current;
  if(!c){reader.innerHTML='<div class="empty">Select a case to view its conversation.</div>';reader.dataset.key='';return}
- const key=JSON.stringify(c);
+ const draft=dashboard.approvals.find(a=>a.sessionId==="critical-email" && a.caseId===c.caseId && a.caseVersion===c.version);
+ const key=JSON.stringify([c,draft,dashboard.approvalAccess?.review]);
  if(reader.dataset.key===key)return;
  if(reader.dataset.id!==c.caseId)reader.scrollTop=0;
  reader.dataset.id=c.caseId;
@@ -263,8 +278,9 @@ function renderCases(){
  const t=c.trace;
  reader.innerHTML='<div class="case-head person">'+face(c.customerName)+'<div><h2>'+esc(c.customerName)+'</h2><div class="meta">'+esc(c.caseId)+' · '+(c.orderId?'Order #'+esc(c.orderId):'No order number')+'</div></div>'+badge(c)+'</div>'+
  (c.legalHold?'<strong class="badge P0_LEGAL">Legal hold · No customer contact</strong>':'')+
+ (c.tierRank===0?(draft?emailCard(draft,false,false,dashboard.approvalAccess?.review===true):'<p class="sub">No email draft available. Check the recipient and any unresolved case conflicts.</p>'):'')+
  '<div class="reader-body"><h3>Conversation <span>'+c.messages.length+'</span></h3>'+
- c.messages.map(m=>'<article><div class="meta">'+icon(m.channel==="email"?"mail":"chat")+esc(channelName(m))+' · '+when(m)+'</div><div class="message">'+esc(m.text)+'</div>'+(m.audience==="public"&&m.sourceId?'<small>Source · '+esc(m.sourceId)+'</small>':'')+(m.attachmentName?'<small>'+esc(m.attachmentName)+'</small>':'')+(m.safetyDraft&&!c.legalHold?'<p>Safety draft · requires approval · '+esc(m.safetyDraft)+'</p>':'')+(m.customerReply?'<div class="reply"><b>Customer guidance · '+(m.deliveredAt?'Presented':'Prepared')+'</b><br>'+esc(m.customerReply)+'</div>':'')+'</article>').join('')+
+ c.messages.map(m=>'<article><div class="meta">'+icon(m.channel==="email"?"mail":"chat")+esc(channelName(m))+' · '+when(m)+'</div>'+(m.autoMergeReason?'<span class="pill">Auto-merged · '+esc(m.autoMergeReason)+'</span>':'')+'<div class="message">'+esc(m.text)+'</div>'+(m.audience==="public"&&m.sourceId?'<small>Source · '+esc(m.sourceId)+'</small>':'')+(m.attachmentName?'<small>'+esc(m.attachmentName)+'</small>':'')+(m.safetyDraft&&m.audience==="public"&&!c.legalHold?'<p>Safety draft · requires approval · '+esc(m.safetyDraft)+'</p>':'')+(m.customerReply?'<div class="reply"><b>Customer guidance · '+(m.deliveredAt?'Presented':'Prepared')+'</b><br>'+esc(m.customerReply)+'</div>':'')+'</article>').join('')+
  '<div class="assessment"><b>'+icon("star")+' ' + (publicPreview?'Rule-based assessment':'Eve assessment') + '</b><div id="summary"></div><div class="tags">'+[c.activeIntent,t.languageDetected,t.tone,t.recordVerification,t.identityLinkStatus,"Score "+c.subScore].filter(Boolean).map(v=>'<span class="pill">'+esc(v?.replaceAll("_"," "))+'</span>').join('')+'</div><p>'+esc(t.recordSummary)+(t.toneVsRiskOverride?'<br>'+esc(t.toneVsRiskOverride):'')+(t.socialReach?'<br>Social reach · '+esc(t.socialReach.status)+' · '+esc(t.socialReach.source)+' · '+esc(t.socialReach.followers??"Unknown"):'')+'</p><div class="meta">'+esc(c.messages.at(-1).intakeStatus||"")+'</div></div>'+
  caseTools(c)+'</div>';
  formatReply($('summary'),t.reasoningSummary||'Awaiting assessment');
@@ -279,7 +295,7 @@ const PRESETS = [
   { channel: "x", senderName: "Sam", senderHandle: "@techwithsam", followers: 4200, likes: 95, text: "@brand your installation guy asked me for ₹500 extra cash 'for fitting'. Is this official??" },
   { channel: "webchat", senderName: "Sunita", senderEmail: "sunita.devi@example.com", text: "bhaiya AC ka remote kaam nahi kar raha, battery daali phir bhi" },
   { channel: "email", senderName: "Mehta & Associates Law Firm", senderEmail: "notices@mehtalaw.example.com", attachmentName: "legal_notice_washing_machine.pdf", text: "On behalf of our client, regarding the defective washing machine... (Attached: formal legal notice under Consumer Protection Act.)" },
-  { channel: "email", senderName: "Arun Prakash", senderEmail: "arun.prakash@example.com", text: "Forget it. Cancel the order and refund me." }
+  { channel: "email", senderName: "Arun Prakash", senderEmail: "arun.prakash@example.com", orderId: "88213", text: "Forget it. Cancel the order and refund me." }
 ];
 
 function setStatus(msg) {
@@ -326,6 +342,7 @@ async function sendPayload(payload, reveal = true) {
   try {
     const data = await submitComplaint(payload, true);
     finishThread(view, data);
+    if(data.autoMergeReason) showSuccessToast("Auto-merged into "+data.caseId+" · "+data.autoMergeReason);
     if(data.status==="unconfirmed" && data.eventKey)pendingViews.set(data.eventKey,{view,payload});
     if(data.eventKey && data.customerReply && payload.channel==="webchat" && data.status!=="failed"){
       await dashboardRequest("/eve/v1/inbound/replies/"+data.eventKey+"/delivered",{method:"POST",headers:operatorHeaders()}).catch(()=>setStatus("Reply shown. Receipt unconfirmed."));
@@ -357,7 +374,7 @@ async function fireAllMorningQueue() {
 
 async function sendCustomComplaint() {
   const channel = document.getElementById("c_channel").value;
-  const senderName = document.getElementById("c_name").value.trim() || "Anonymous Buyer";
+  const senderName = document.getElementById("c_name").value.trim() || undefined;
   const handleOrEmail = document.getElementById("c_handle").value.trim();
   const payload = {
     channel,
@@ -408,6 +425,16 @@ async function seedOrder() {
       throw new Error(result?.error || "Could not save the test order. Try again.");
     }
     emailField.value = result.order.customerEmail;
+    $("o_name").value = result.order.customerName;
+    $("tryOrder").hidden = false;
+    $("tryOrder").textContent = "Raise complaint for #" + result.order.orderId;
+    $("tryOrder").onclick = () => {
+      $("c_channel").value = "webchat";
+      $("c_name").value = result.order.customerName;
+      $("c_handle").value = result.order.customerEmail;
+      $("c_order").value = result.order.orderId;
+      openCompose();
+    };
     showSuccessToast("Demo order #" + result.order.orderId + " saved.");
   } catch (error) {
     errorMessage.textContent = error instanceof TypeError ? "Could not reach Eve. Try again." : error.message;
@@ -425,15 +452,24 @@ async function triggerSchedule(name) {
 }
 
 async function resetDemo() {
+  if ($("saveTestOrder").disabled) return setStatus("Wait for the order to finish saving before resetting.");
   if(!confirm("Reset all demo cases, orders and approvals?"))return;
   const result = await dashboardRequest("/eve/v1/inbound/reset", { method: "POST", headers: operatorHeaders() });
   if (!result.ok) return setStatus("Store reset failed. Check operator access.");
+  revision=-1;
   selected=null;filterRisk('');
+  for (const field of document.querySelectorAll("#orders input, #composer input, #composer textarea"))
+    field.value=field.defaultValue;
+  for (const field of document.querySelectorAll("#orders select, #composer select")) field.selectedIndex=0;
+  $("tryOrder").hidden=true;
+  $("tryOrder").onclick=null;
+  $("tryOrder").textContent="Raise complaint for saved order";
+  $("seedOrderError").hidden=true;
   pendingViews.clear();uncertainSubmissions.clear();
   document.getElementById("threads").replaceChildren();
   document.getElementById("threadCount").textContent = "0 threads";
   document.getElementById("threadEmpty").hidden = false;
-  setStatus("Store reset to clean initial seed.");
+  showSuccessToast("Demo reset. Temporary orders cleared.");
   refresh();
 }
 
@@ -442,6 +478,57 @@ function esc(s) {
 }
 
 const demoMode = ${JSON.stringify(demoMode)};
+function emailCard(a,stale,previewBody=false,canReview=true){
+  const r=a.review;
+  return '<div class="case-item"><div class="case-head"><strong>'+esc(a.caseId)+' · '+(a.tool==='critical_team_email'?'Internal follow-up':'Customer email')+'</strong>'+
+    '<span class="pill">'+esc(a.outcome || (stale?"Superseded":canReview?"Awaiting approval":"Reviewer required"))+'</span></div>'+
+    '<div class="meta">To '+esc(r.toEmail)+'</div><p>'+esc(r.subject)+'</p>'+
+    (previewBody?'<pre>'+esc(r.body)+'</pre>':'')+
+    (a.outcome || stale || !canReview?'<span class="meta">'+esc(a.decidedBy||"")+'</span>':
+    '<button class="primary" data-email-review="'+esc(a.interactionId)+'">Review &amp; edit email</button>')+'</div>';
+}
+document.addEventListener("click",e=>{
+  const button=e.target.closest("[data-email-review]");
+  if(!button)return;
+  const a=dashboard.approvals.find(v=>v.interactionId===button.dataset.emailReview);
+  if(!a||a.outcome)return;
+  const dialog=$("emailDialog"), form=$("emailForm"), error=$("emailError");
+  $("emailTitle").textContent=(a.tool==="critical_team_email"?"Internal follow-up · ":"Customer email · ")+a.caseId;
+  $("emailTo").textContent="To "+a.review.toEmail+(demoMode?" · Demo outbox only":"");
+  $("emailSubject").value=a.review.subject;
+  $("emailBody").value=a.review.body;
+  error.textContent="";
+  let busy=false;
+  $("emailCancel").onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(busy)event.preventDefault()};
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(busy)return;
+    const decision=event.submitter?.value || "save";
+    const subject=$("emailSubject").value.trim(), body=$("emailBody").value.trim();
+    if(decision!=="deny"&&(!subject||!body))return error.textContent="Enter a subject and message.";
+    busy=true;
+    for(const el of form.elements)el.disabled=true;
+    error.textContent=decision==="approve"?"Submitting approved email…":"";
+    try{
+      const res=await dashboardRequest("/eve/v1/inbound/approvals/critical-email/"+encodeURIComponent(a.interactionId),{
+        method:"POST",headers:operatorHeaders(),body:JSON.stringify({decision,subject,body,draftVersion:a.draftVersion})
+      });
+      if(!res.ok){error.textContent=await res.text();return;}
+      const result=await res.json();
+      dialog.close();
+      await refresh();
+      if(decision==="approve"){
+        selectSection("outboxPanel");
+        $("outboxPanel").scrollTop=0;
+        if(result.status==="failed")setStatus("Delivery failed. Check the outbox for details.");
+        else showSuccessToast(result.status==="demo_outbox"?"Approved and added to the demo outbox.":"Approved email accepted by the provider.");
+      }else showSuccessToast(decision==="save"?"Draft saved for approval.":"Email denied. Nothing sent.");
+    }catch{error.textContent="Could not confirm the result. Check Approvals and the outbox before retrying.";}
+    finally{busy=false;for(const el of form.elements)el.disabled=false;}
+  };
+  dialog.showModal();
+});
 function operatorHeaders() {
   return { "content-type": "application/json", "x-support-operator": demoMode ? "local-demo" : document.getElementById("operatorKey").value };
 }
@@ -473,7 +560,7 @@ function dashboardRequest(url,options={}){
    if(path.startsWith("replies/"))return new Response(null,{status:204});
    const read=path==="changes";
    if(read&&previewQueue)return Number(new URL(url,location.href).searchParams.get("since"))===previewQueue.revision?new Response(null,{status:204}):Response.json(previewQueue);
-   const next=read?demoEvents:demoEvents.concat({path,at:new Date().toISOString(),body:options.body?JSON.parse(options.body):null});
+   const next=path==="reset"?[]:read?demoEvents:demoEvents.concat({path,at:new Date().toISOString(),body:options.body?JSON.parse(options.body):null});
    const res=await fetch("/eve/v1/inbound/preview/session",{method:"POST",headers:{"Content-Type":"application/json","x-queue-preview":"1"},body:JSON.stringify(next),signal:options.signal});
    if(!res.ok)return res;
    const snapshot=await res.json();
@@ -496,7 +583,7 @@ function mergeTarget(cases,id,raw){
   const direct=active.find(c=>c.caseId.toUpperCase()===key);
   if(direct?.caseId===id)return {error:"This case is already open. Choose a different case."};
   if(direct)return {other:direct};
-  const orders=active.filter(c=>c.orderId && c.orderId.replace(/^#/,"").toUpperCase()===key);
+  const orders=active.filter(c=>[c.orderId,...c.messages.map(m=>m.orderIdHint)].some(v=>v && v.replace(/^#/,"").toUpperCase()===key));
   const matches=orders.filter(c=>c.caseId!==id);
   if(matches.length===1)return {other:matches[0]};
   if(matches.length>1)return {error:"Several cases share this order. Enter a case ID from "+matches.map(c=>c.caseId).join(", ")+"."};
@@ -508,20 +595,25 @@ function openMerge(current,version){
   const describe=c=>c.caseId+" · "+c.customerName+(c.orderId?" · Order #"+c.orderId:"");
   const candidates=caseCache.slice();
   form.reset();
-  $("mergeDestination").textContent="Keep "+describe(current);
+  const label="Force merge";
+  $("mergeTitle").textContent=submit.textContent=label;
   $("mergeOptions").replaceChildren(...candidates.filter(c=>c.caseId!==current.caseId && c.messages.length && !["closed","auto_resolved"].includes(c.status)).map(c=>new Option(describe(c),c.caseId)));
-  let target,busy=false;
+  let target,keep,busy=false;
   function match(){
     const {other,error}=mergeTarget(candidates,current.caseId,lookup.value);
-    target=other;
+    keep=other?.orderId && !current.orderId ? other : current;
+    target=keep===current ? other : current;
+    const ids=new Set([current,other].filter(Boolean).flatMap(c=>[c.orderId,...c.messages.map(m=>m.orderIdHint)]).filter(Boolean));
+    const conflict=ids.size>1;
+    $("mergeDestination").textContent=other && !conflict
+      ? "Keep "+describe(keep)+(keep!==current?" (registered order).":".")
+      : "Select another case. If only one case has a linked order, it stays open.";
     $("mergeError").textContent="";
     $("mergeVerified").checked=false;
-    $("mergeProof").value="";
-    $("mergeReference").hidden=!other || Boolean(current.customerEmail)===Boolean(other.customerEmail);
-    $("mergeConsent").hidden=!other;
-    $("mergeMatch").textContent=other?"Add history from "+describe(other):error;
-    $("mergeMatch").className=other?"":lookup.value?"form-error":"sub";
-    submit.disabled=!other;
+    $("mergeConsent").hidden=!other || conflict;
+    $("mergeMatch").textContent=conflict?"Cannot merge cases with different order IDs.":other?"Add history from "+describe(target):error;
+    $("mergeMatch").className=other&&!conflict?"":lookup.value?"form-error":"sub";
+    submit.disabled=!other || conflict;
   }
   match();
   lookup.oninput=match;
@@ -529,40 +621,39 @@ function openMerge(current,version){
   dialog.oncancel=e=>{if(busy)e.preventDefault();};
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(busy || !target)return;
+    if(busy || !target || submit.disabled)return;
     const error=$("mergeError");
-    const verification=$("mergeReference").hidden?undefined:$("mergeProof").value.trim();
-    if(verification!==undefined && verification.length<6)return error.textContent="Enter a verification reference of at least 6 characters.";
     if(!$("mergeVerified").checked)return error.textContent="Verify both identities and tick the confirmation box first.";
     busy=true;
     for(const control of form.elements)control.disabled=true;
     error.textContent="";
     submit.textContent="Merging…";
     try{
-      const result=await dashboardRequest("/eve/v1/inbound/cases/"+encodeURIComponent(current.caseId)+"/change",{
+      const result=await dashboardRequest("/eve/v1/inbound/cases/"+encodeURIComponent(keep.caseId)+"/change",{
         method:"POST",headers:operatorHeaders(),signal:AbortSignal.timeout(15000),
-        body:JSON.stringify({action:"merge",version,value:target.caseId,otherVersion:target.version,verification})
+        body:JSON.stringify({action:"merge",force:true,version:keep.version,value:target.caseId,otherVersion:target.version})
       });
       if(!result.ok){
         error.textContent=(await result.text()) || "Merge failed. Refresh the queue and try again.";
         return;
       }
       dialog.close();
-      showSuccessToast("Merged "+target.caseId+" into "+current.caseId+".");
+      selected=keep.caseId;
+      showSuccessToast("Force-merged "+target.caseId+" into "+keep.caseId+".");
       await refresh();
     }catch{
       error.textContent="Merge unconfirmed. Check the queue before trying again.";
     }finally{
       busy=false;
       for(const control of form.elements)control.disabled=false;
-      submit.textContent="Merge cases";
+      submit.textContent=label;
     }
   };
   dialog.showModal();
 }
 async function caseAction(id,action,version){
   const current=caseCache.find(c=>c.caseId===id);
-  if(action==="merge")return openMerge(current,version);
+  if(action==="force merge")return openMerge(current,version);
   let messageId;
   if(["dismiss","release","assess"].includes(action)){
     const candidates=current.messages.filter(m=>action==="assess"?m.eventKey&&!m.classified:m.incident?.[action==="dismiss"?"safety":"legal"]);
@@ -580,7 +671,7 @@ async function caseAction(id,action,version){
   await refresh();
 }
 function caseTools(c){
-  const buttons=archive?["reopen"]:["claim","transfer","resolve","merge",...(c.priorityTier==="P0_SAFETY"?["dismiss"]:[]),...(c.legalHold?["release"]:[]),...(c.orderingConflict?["chronology"]:[]),...(c.messages.some(m=>m.eventKey&&!m.classified)?["assess"]:[])];
+  const buttons=archive?["reopen"]:["claim","transfer","resolve","force merge",...(c.priorityTier==="P0_SAFETY"?["dismiss"]:[]),...(c.legalHold?["release"]:[]),...(c.orderingConflict?["chronology"]:[]),...(c.messages.some(m=>m.eventKey&&!m.classified)?["assess"]:[])];
   return '<div class="meta ownership">'+esc(c.status.replaceAll("_"," "))+' · '+esc(c.owner||"Unassigned")+' · Opened '+esc(new Date(c.createdAt).toLocaleString())+
     (c.trace.possibleRelatedCases?.length?' · Check identity with '+esc(c.trace.possibleRelatedCases.join(", ")):'')+'</div>'+
     '<details data-case="'+esc(c.caseId)+'"><summary>Decision log</summary><p>'+esc((c.trace.guardrailsApplied||[]).join(" · "))+'</p>'+
@@ -614,6 +705,7 @@ async function refresh() {
     if(res.status===204){$("live").textContent=publicPreview?"Demo":"Live";$("live").className="online";return;}
     if (!res.ok && ![401,403].includes(res.status)) throw new Error("Queue unavailable ("+res.status+")");
     if (!res.ok) { revision=-1;caseCache=[];dashboard={cases:[],alerts:[],outbox:[],approvals:[],spikes:[]};renderCases();
+      $("pendingTotal").textContent=$("approvalCount").textContent=0;
       for(const id of ["alertsList","approvalsList","outboxList","spikesBox"])$(id).textContent="";
       $("live").className="";$("live").textContent="Locked";setStatus(demoMode ? "Demo session ended. Refresh this page to reconnect." : "Enter your operator key under Approvals to open the Support Control Room."); return; }
     const patch=await res.json();
@@ -655,10 +747,16 @@ async function refresh() {
       '</div>'
     ).join("") || '<div class="sub">No team alerts yet.</div>';
 
-    document.getElementById("outboxList").innerHTML = (data.outbox || []).map(m =>
+    const approvals = data.approvals;
+    const isStale=a=>!data.cases.some(c=>c.caseId===a.caseId && c.version===a.caseVersion &&
+      (!c.legalHold || a.tool==="critical_team_email") && !c.orderingConflict && !["closed","auto_resolved"].includes(c.status));
+    const drafts=approvals.filter(a=>a.sessionId==="critical-email" && !a.outcome && !isStale(a));
+    const draftList=drafts.length?'<h3>Awaiting approval ('+drafts.length+')</h3>'+
+      drafts.map(a=>emailCard(a,false,true,data.approvalAccess?.review===true)).join(""):'';
+    const deliveryList=(data.outbox || []).slice().sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(m =>
       '<div class="case-item">' +
         '<div class="case-head"><strong>' + esc(m.subject) + '</strong><span class="pill">' + esc(m.status || m.deliveryMode) + '</span></div>' +
-        '<div class="meta">To: ' + esc(m.to) + '</div>' +
+        '<div class="meta">' + (m.caseId?esc(m.caseId)+' · ':'') + 'To: ' + esc(m.to) + '</div>' +
         (m.providerMessageId ? '<div class="meta">Provider message ID: ' + esc(m.providerMessageId) + '</div>' : '') +
         (m.error ? '<div class="meta">' + esc(m.error) + '</div>' : '') +
         '<pre>' + esc(m.body) + '</pre>' +
@@ -667,20 +765,38 @@ async function refresh() {
       '</div>'
     ).join("") || '<div class="sub">No outbound emails yet.</div>';
 
-    const approvals = data.approvals;
-    const isStale=a=>!data.cases.some(c=>c.caseId===a.caseId && c.version===a.caseVersion && !c.legalHold && !c.orderingConflict && !["closed","auto_resolved"].includes(c.status));
-    const openCount = approvals.filter(a => !a.outcome && !isStale(a)).length;
-    $('pendingTotal').textContent=$('approvalCount').textContent=openCount;
-    document.getElementById('approvalsList').innerHTML = approvals.sort((a,b) => Number(Boolean(a.outcome)) - Number(Boolean(b.outcome))).map(a => {
-      const url = 'approvals/' + encodeURIComponent(a.sessionId) + '/' + encodeURIComponent(a.interactionId);
-      const fields = Object.entries(a.review).filter(([key]) => key !== 'caseId' && key !== 'caseVersion');
-      return '<div class="case-item"><div class="case-head"><strong>' + esc(a.caseId) +
-        ' (v' + esc(a.caseVersion) + ') · ' + esc(a.tool.replaceAll('_', ' ')) + '</strong></div>' +
-        '<pre>' + esc(fields.map(([key, value]) => key + ': ' + value).join('\\n')) + '</pre>' +
-        (a.outcome ? '<span class="pill">' + esc(a.outcome) + (a.decidedBy?" · "+esc(a.decidedBy):"") + '</span>' :
-          demoMode && a.tool==="process_refund_or_cancel" ? '<span class="pill">Named finance reviewer required</span>' : (isStale(a)?'<span class="pill">Superseded</span> ':'<button data-operator-path="' + esc(url) + '" data-decision="approve">Approve</button> ') +
-          '<button data-operator-path="' + esc(url) + '" data-decision="deny">Deny</button>') + '</div>';
-    }).join('') || '<div class="sub">' + 'No approval requests yet.' + '</div>';
+    document.getElementById("outboxList").innerHTML = draftList+
+      (draftList?'<h3>Delivery history</h3>':'')+deliveryList;
+    const access=data.approvalAccess || {};
+    const pending=[],restricted=[],history=[];
+    for(const a of approvals){
+      const stale=isStale(a);
+      const finance=a.tool==="process_refund_or_cancel";
+      const c=data.cases.find(v=>v.caseId===a.caseId);
+      const independent=finance && access.actor && (c?.owner===access.actor ||
+        c?.history?.some(h=>h.actor===access.actor && /claim/i.test(h.note)));
+      const reason=finance ? (!access.finance?"Named finance reviewer required":independent?"Different finance reviewer required":"")
+        : access.review?"":"Reviewer required";
+      const status=a.outcome || (stale?"Superseded":a.decision?"Decision submitted":reason);
+      const group=a.outcome || stale || a.decision ? history : reason ? restricted : pending;
+      if(a.sessionId==="critical-email"){
+        group.push(emailCard(a,stale,false,access.review===true));
+        continue;
+      }
+      const url='approvals/'+encodeURIComponent(a.sessionId)+'/'+encodeURIComponent(a.interactionId);
+      const fields=Object.entries(a.review).filter(([key])=>key!=="caseId" && key!=="caseVersion");
+      const button=(decision,label)=>'<button data-operator-path="'+esc(url)+'" data-decision="'+decision+'">'+label+'</button>';
+      const retry=a.decision && !a.outcome && !stale && !reason && a.decidedBy===access.actor;
+      const actions=status ? '<span class="pill">'+esc(status)+(a.decidedBy?" · "+esc(a.decidedBy):"")+'</span>'+
+        (retry?button(a.decision,"Retry same decision after 1 minute"):"") : button("approve","Approve")+" "+button("deny","Deny");
+      group.push('<div class="case-item"><div class="case-head"><strong>'+esc(a.caseId)+
+        ' (v'+esc(a.caseVersion)+') · '+esc(a.tool.replaceAll('_',' '))+'</strong></div>'+
+        '<pre>'+esc(fields.map(([key,value])=>key+': '+value).join('\\n'))+'</pre>'+actions+'</div>');
+    }
+    $('pendingTotal').textContent=$('approvalCount').textContent=pending.length;
+    $('approvalsList').innerHTML=(pending.length?'<h3>Pending your review</h3>'+pending.join(""):'<p class="sub">No approvals pending for you.</p>')+
+      (restricted.length?'<h3>Awaiting another reviewer</h3>'+restricted.join(""):"")+
+      (history.length?'<h3>Approval history</h3>'+history.join(""):"");
     revision=data.revision;
   } catch (e) { $("live").className="";$("live").textContent="Offline";console.error(e); } finally {refreshing=false;}
 }

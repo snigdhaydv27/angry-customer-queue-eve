@@ -55,6 +55,7 @@ const MORNING_QUEUE = [
     channel: "email",
     senderName: "Arun Prakash",
     senderEmail: "arun.prakash@example.com",
+    orderId: "88213",
     text: "Forget it. Cancel the order and refund me.",
   },
 ];

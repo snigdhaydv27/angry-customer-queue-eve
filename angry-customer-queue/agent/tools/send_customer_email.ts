@@ -20,6 +20,8 @@ export default defineTool({
     const store = loadStore();
     const c = store.cases.find((item) => item.caseId === caseId);
 
+    if (c?.priorityTier === "P0_SAFETY" && !c.legalHold)
+      return { sent: false, reason: "Use the existing critical email in Control Room Approvals." };
     if (c?.legalHold) {
       return {
         sent: false,

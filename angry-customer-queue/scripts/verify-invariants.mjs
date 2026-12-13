@@ -7,8 +7,8 @@ import { registerHooks } from "node:module";
 // Node's native TS loader requires extensions. Eve bundles extensionless imports.
 registerHooks({
   resolve(spec, context, next) {
-    if (spec.startsWith(".") && context.parentURL?.includes("/agent/") && !/\.[a-z]+$/i.test(spec)) {
-      const url = new URL(spec + ".ts", context.parentURL);
+    if (spec.startsWith(".") && context.parentURL?.includes("/agent/") && (spec.endsWith(".js") || !/\.[a-z]+$/i.test(spec))) {
+      const url = new URL(spec.replace(/\.js$/, "") + ".ts", context.parentURL);
       if (existsSync(url)) return { url: url.href, shortCircuit: true };
     }
     return next(spec, context);
@@ -154,8 +154,8 @@ const combined = recordIntake(
   crypto.randomUUID(),
 );
 assert.ok(combined.c.legalHold && !combined.m.customerReply);
-const early = intake("The casing feels electrically charged");
-const later = intake("Anyone there?");
+const early = intake("The casing feels electrically charged", { orderId: "incident-A" });
+const later = intake("Anyone there?", { orderId: "incident-A" });
 assert.equal(early.c.caseId, later.c.caseId);
 await triage(later.m);
 assert.equal((await triage(early.m, { physicalSafety: "critical" })).superseded, true);
@@ -165,15 +165,15 @@ assert.equal(currentAction(incident, ctx(early.m)), false);
 const alert = loadStore().alerts.find((a) => a.incidentId === early.m.id);
 assert.ok(alert);
 acknowledgeAlert(alert.alertId, "Reviewer");
-const second = intake("Now it is sparking again.");
+const second = intake("Now it is sparking again.", { orderId: "incident-A" });
 const [escalated] = await alertUrgentCase(second.c, second.m);
 assert.ok(escalated.alertId !== alert.alertId && !escalated.acknowledgedAt);
 assert.equal((await alertUrgentCase(second.c, second.m))[0].alertId, escalated.alertId);
 const separate = intake("My refrigerator delivery is late.", { threadId: undefined });
 assert.notEqual(separate.c.caseId, second.c.caseId);
-const newer = intake("Cancel the order and refund me.", { threadId: "orders" });
+const newer = intake("Cancel the order and refund me.", { threadId: "orders", orderId: "delayed-A" });
 const delayed = intake("Can you give me an update?", {
-  threadId: "orders",
+  threadId: "orders", orderId: "delayed-A",
   occurredAt: new Date(Date.now() - 50000).toISOString(),
 });
 assert.equal(delayed.c.messages.at(-1).id, newer.m.id);
@@ -308,9 +308,23 @@ assert.deepEqual(
 );
 const anonymous = (text) =>
   recordIntake("webchat", { threadId: "unique-anonymous", text }, crypto.randomUUID());
-assert.equal(anonymous("Remote problem").c.caseId, anonymous("Any suggestions?").c.caseId);
-const pair = intake("heater sparking", { threadId: "two" });
-const another = intake("also smoke", { threadId: "two" });
+assert.notEqual(anonymous("Remote problem").c.caseId, anonymous("Any suggestions?").c.caseId);
+const strictIntake = (extra) => recordIntake("webchat", {
+  text: "Any update?", threadId: "strict", senderEmail: "strict@example.com", ...extra,
+}, crypto.randomUUID()).c.caseId;
+const strictCase = strictIntake({ orderId: "T-1" });
+assert.notEqual(strictCase, strictIntake({}));
+assert.notEqual(strictCase, strictIntake({ orderId: "T-2" }));
+assert.notEqual(strictCase, strictIntake({ orderId: "T-1", senderEmail: "other@example.com" }));
+assert.notEqual(strictCase, strictIntake({ orderId: "T-1", senderEmail: undefined }));
+assert.notEqual(strictCase, strictIntake({ orderId: "T-1", text: "Order #T-2 is late" }));
+assert.equal(strictCase, strictIntake({ orderId: "#T-1", senderEmail: "STRICT@example.com" }));
+const socialCase = () => recordIntake("x", {
+  senderHandle: "same", orderId: "T-1", text: "Any update?",
+}, crypto.randomUUID()).c.caseId;
+assert.notEqual(socialCase(), socialCase());
+const pair = intake("heater sparking", { threadId: "two", orderId: "heater-2" });
+const another = intake("also smoke", { threadId: "two", orderId: "heater-2" });
 await triage(pair.m);
 await triage(another.m);
 assert.equal(
@@ -331,9 +345,9 @@ assert.equal(
   changeCase(pair.c.caseId, "Other", { action: "resolve", value: "Closed", version: 3 }).status,
   409,
 );
-const firstOrder = intake("Update my order", { threadId: "pure-cancel" });
+const firstOrder = intake("Update my order", { threadId: "pure-cancel", orderId: "cancel-A" });
 await triage(firstOrder.m);
-const cancel = intake("Cancel it", { threadId: "pure-cancel" });
+const cancel = intake("Cancel it", { threadId: "pure-cancel", orderId: "cancel-A" });
 const flipped = await triage(cancel.m);
 assert.equal(flipped.activeIntent, "cancel_order");
 assert.ok(flipped.guardrailsApplied.includes("STALE_DRAFT_INVALIDATED"));
@@ -590,8 +604,169 @@ const demoEvent=(path,body)=>({path,body:{sourceEventId:crypto.randomUUID(),...b
 const samples=[demoEvent("x",{text:"Your installation guy asked me for ₹500 extra cash for fitting",senderHandle:"@techwithsam"}),demoEvent("email",{text:"Kindly refund my order",senderEmail:"mohit.jain@example.com"}),demoEvent("webchat",{text:"My geyser is sparking"})];
 const snapshotPreview=await (await preview(samples)).json();
 assert.ok(snapshotPreview.result.customerReply);
+{
+  const safety = demoEvent("email", {senderEmail:"test@example.com", text:"My geyser is sparking", orderId:"P0-5"});
+  const start = (await (await preview([safety])).json()).queue;
+  const draft = start.approvals.find(a=>a.tool==="critical_customer_email");
+  assert.ok(draft.review.body.includes("stop using"));
+  assert.equal(start.outbox.length, 0);
+  const review = decision => demoEvent("approvals/critical-email/" + draft.interactionId, {
+    decision, draftVersion:1, subject:"Updated subject", body:"Reviewed safety reply",
+  });
+  const approved = (await (await preview([safety,review("approve")])).json()).queue;
+  assert.equal(approved.outbox.length,1);
+  assert.equal(approved.outbox[0].body,"Reviewed safety reply");
+  assert.equal(approved.outbox[0].status,"demo_outbox");
+  assert.equal((await (await preview([safety,review("deny")])).json()).queue.outbox.length,0);
+  const follow = demoEvent("email",{senderEmail:"test@example.com",orderId:"P0-5",text:"Any update?"});
+  assert.equal((await preview([safety,follow,review("approve")])).status,409);
+  const blocked = [demoEvent("email",{senderEmail:"legal@example.com",text:"Legal notice. My geyser is sparking."}),
+    demoEvent("webchat",{text:"The heater is sparking"}),demoEvent("x",{senderHandle:"test",text:"My geyser is sparking"})];
+  const criticalQueue = (await (await preview(blocked)).json()).queue;
+  assert.ok(!criticalQueue.approvals.some(a=>a.tool==="critical_customer_email"));
+  const legalDraft = criticalQueue.approvals.find(a=>a.review.toEmail==="legal-urgent@brand-ops.local");
+  assert.equal(legalDraft.tool,"critical_team_email");
+  assert.ok(criticalQueue.approvals.some(a=>a.review.toEmail==="field-safety@brand-ops.local"));
+  const legalApproval = demoEvent("approvals/critical-email/" + legalDraft.interactionId, {
+    decision:"approve",draftVersion:1,subject:"Internal review",body:"Edited internal follow-up",toEmail:"legal@example.com",
+  });
+  const delivered = (await (await preview([...blocked, legalApproval])).json()).queue;
+  assert.equal(delivered.outbox.length,1);
+  assert.equal(delivered.outbox[0].category,"team_alert");
+  assert.equal(delivered.outbox[0].to,legalDraft.review.toEmail);
+  const {renderControlRoomHtml}=await import("../agent/lib/dashboard-html.ts");
+  const html=renderControlRoomHtml(true,false,true);
+  const renderOutbox = new Function("data","document","esc",
+    html.slice(html.indexOf("function emailCard("),html.indexOf('document.addEventListener("click",e=>{',html.indexOf("function emailCard(")))+
+    html.slice(html.indexOf("    const approvals = data.approvals;"),html.indexOf("    const access=data.approvalAccess")));
+  const list = {};
+  const show = queue => { renderOutbox(queue,{getElementById:()=>list},String);return list.innerHTML; };
+  assert.match(show(start),/Review &amp; edit email/);
+  assert.match(show(criticalQueue),/Legal review requested/);
+  assert.match(show(criticalQueue),/Awaiting approval/);
+  assert.doesNotMatch(show(delivered),/Legal review requested/);
+  assert.match(show(delivered),/Edited internal follow-up/);
+  const renderApprovals = new Function("data","document","esc","$",
+    html.slice(html.indexOf("function emailCard("),html.indexOf('document.addEventListener("click",e=>{',html.indexOf("function emailCard(")))+
+    html.slice(html.indexOf("    const approvals = data.approvals;"),html.indexOf("    revision=data.revision;")));
+  const elements = {}, element = id => elements[id] ??= {};
+  const finance = {caseId:"CASE-1003",caseVersion:1,tool:"process_refund_or_cancel",review:{orderId:"87904"}};
+  const simulate = (requests, access=approved.approvalAccess) => {
+    const data={...approved, cases:[...approved.cases,{caseId:finance.caseId,version:1,status:"open"}],
+      approvals:requests, approvalAccess:access};
+    renderApprovals(data,{getElementById:element},String,element);
+    assert.equal(element("approvalCount").textContent,element("pendingTotal").textContent);
+    return element("approvalCount").textContent;
+  };
+  assert.equal(simulate([finance,...approved.approvals]),0);
+  assert.match(element("approvalsList").innerHTML,/No approvals pending for you/);
+  assert.match(element("approvalsList").innerHTML,/Named finance reviewer required/);
+  assert.doesNotMatch(element("approvalsList").innerHTML,/data-decision=/);
+  assert.equal(simulate([finance,...start.approvals]),1);
+  assert.equal(simulate([finance],{actor:"Finance",finance:true}),1);
+  assert.match(element("approvalsList").innerHTML,/data-decision="approve"/);
+  assert.equal(simulate([{...finance,caseVersion:2}],{finance:true}),0);
+  assert.equal(simulate([{...finance,decision:"approve"}],{finance:true}),0);
+  console.log("PASS - Both counters match actionable approvals and exclude finance-only demo requests.");
+  console.log("PASS - Editable drafts in Email outbox and internal-only legal follow-up.");
+  console.log("PASS - Critical email preview, denial, stale approvals and legal hold.");
+}
 for(const tier of ["P0_SAFETY","P1_FRAUD","P2_CONFLICT"])assert.ok(snapshotPreview.queue.cases.some(c=>c.priorityTier===tier),tier);
 assert.equal((await (await preview([])).json()).queue.cases.length,1);
+const testOrder = demoEvent("orders", {
+  orderId: "#TEST-42", customerName: "Asha Das", customerEmail: "Asha@example.com",
+});
+const buyerComplaint = {
+  senderName: "asha  DAS", senderEmail: "asha@example.com", text: "Order #TEST-42 is late.",
+};
+const testEvents = [
+  testOrder,
+  demoEvent("email", buyerComplaint),
+  demoEvent("webchat", { ...buyerComplaint, senderName: "Different Person" }),
+  demoEvent("email", { ...buyerComplaint, senderEmail: "other@example.com" }),
+  demoEvent("x", { ...buyerComplaint, senderHandle: "@asha" }),
+  demoEvent("email", { ...buyerComplaint, text: "Order #UNKNOWN-5 is late." }),
+];
+const replay = await (await preview(testEvents)).json();
+const tested = testEvents.slice(1).map(e =>
+  replay.queue.cases.find(c => c.messages.some(m => m.id === e.body.sourceEventId)),
+);
+assert.equal(tested[0].orderId, "TEST-42");
+assert.equal(tested[0].trace.recordVerification, "VERIFIED_MATCH");
+assert.equal(tested[0].messages.length, 1);
+for (const item of tested.slice(1)) assert.equal(item.orderId, null);
+for (const item of tested.slice(1, 3)) assert.match(item.trace.recordSummary, /identity mismatch/i);
+assert.match(tested[3].trace.recordSummary, /private customer email/i);
+assert.match(tested[4].trace.recordSummary, /no unique order/i);
+assert.equal((await preview([testOrder, testOrder])).status, 409);
+{
+const sameBuyer = demoEvent("webchat", {
+  ...buyerComplaint, senderEmail: "ASHA@example.com", orderId: "#TEST-42", threadId: "another-thread",
+  text: "Please send my invoice.",
+});
+const grouped = await (await preview([...testEvents, sameBuyer])).json();
+assert.equal(grouped.result.caseId, tested[0].caseId);
+assert.equal(grouped.result.autoMergeReason, "Same order ID and email");
+const combined = grouped.queue.cases.find(c => c.caseId === grouped.result.caseId);
+assert.equal(combined.messages.length, 2);
+assert.equal(combined.trace.identityLinkStatus, "AUTO_MERGED");
+const manual = (other, extra) => demoEvent("cases/" + tested[0].caseId + "/change", {
+  action: "merge", version: tested[0].version, value: other.caseId, otherVersion: other.version, ...extra,
+});
+const forceMerge = { force: true };
+assert.equal((await preview([...testEvents, manual(tested[2], {})])).status, 409);
+assert.equal((await preview([...testEvents, manual(tested[4], forceMerge)])).status, 409);
+const forced = await (await preview([...testEvents, manual(tested[2], forceMerge)])).json();
+const kept = forced.queue.cases.find(c => c.caseId === tested[0].caseId);
+assert.equal(kept.messages.length, 2);
+assert.equal(kept.customerEmail, "asha@example.com");
+assert.equal(kept.trace.identityLinkStatus, "FORCE_MERGED");
+assert.equal(kept.history.at(-1).note, "Force-merged " + tested[2].caseId);
+assert.equal(forced.queue.cases.find(c => c.caseId === tested[2].caseId).status, "closed");
+}
+for (const orderId of ["12345", undefined, "99999"]) {
+  const rohan = {senderName: "Rohan", text: "Please help with delivery."};
+  const events = [
+    demoEvent("orders", {orderId: "12345", customerName: "Rohan", customerEmail: "rohan@example.com"}),
+    demoEvent("email", {...rohan, senderEmail: "rohan@example.com", orderId: "12345"}),
+    demoEvent("webchat", {...rohan, senderEmail: "alternate@example.com", orderId}),
+  ];
+  const cases = (await (await preview(events)).json()).queue.cases;
+  const buyer = cases.find(c => c.orderId === "12345");
+  const extra = cases.find(c => c.customerEmail === "alternate@example.com");
+  for (const [from, to] of [[extra, buyer], [buyer, extra]]) {
+    const response = await preview([...events, demoEvent("cases/" + from.caseId + "/change", {
+      action: "merge", force: true, version: from.version, value: to.caseId, otherVersion: to.version,
+    })]);
+    if (orderId === "99999") {
+      assert.equal(response.status, 409);
+      continue;
+    }
+    assert.equal(response.status, 200);
+    const after = (await response.json()).queue.cases;
+    const survivor = after.find(c => c.caseId === buyer.caseId);
+    assert.equal(survivor.messages.length, 2);
+    assert.equal(survivor.customerEmail, "rohan@example.com");
+    assert.equal(survivor.orderId, "12345");
+    assert.equal(after.find(c => c.caseId === extra.caseId).resolution, "Merged into " + buyer.caseId);
+  }
+}
+console.log("PASS - Force merge keeps the registered buyer from either direction.");
+console.log("PASS - Automatic order grouping and reviewed force merge preserve buyer identity.");
+{
+  const { renderControlRoomHtml } = await import("../agent/lib/dashboard-html.ts");
+  const html = renderControlRoomHtml(true, false, true);
+  assert.ok(html.includes('onclick="resetDemo()"') && !html.includes('mergeProof'));
+  const requestSource = html.slice(html.indexOf("let demoEvents="), html.indexOf("const pendingViews="));
+  const request = new Function("fetch", "publicPreview", "location", requestSource + "return dashboardRequest;")(
+    (_, options) => preview(JSON.parse(options.body)), true, { href: "https://demo.invalid/" },
+  );
+  const save = () => request("/eve/v1/inbound/orders", {body: JSON.stringify(testOrder.body)});
+  assert.equal((await save()).status, 200);
+  assert.equal((await save()).status, 409);
+  assert.equal((await request("/eve/v1/inbound/reset")).status, 200);
+  assert.equal((await save()).status, 200);
+}
 assert.equal(JSON.stringify(loadStore()),beforePreview);
 process.env.SUPPORT_OPERATOR_KEY="team-only";
 assert.equal((await preview(samples)).status,403);
