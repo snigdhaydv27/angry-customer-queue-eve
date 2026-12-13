@@ -8,9 +8,9 @@ A parent quietly asks whether a sparking geyser is safe to use around her childr
 
 QueueGuard AI puts the geyser first. It gives the parent immediate safety guidance in private chat, alerts field safety and holds the Instagram reply for review. The Support Lead sees email, website chat, Instagram and X in one queue. Open any case to see the conversation, the evidence behind its rank and the next action a person can take.
 
-![Control Room showing a P0 safety complaint, the ranked inbox, Eve’s assessment and case actions](angry-customer-queue\docs\Control-Room-Preview.png)
+![Control Room showing a P0 safety complaint, the ranked inbox, Eve’s assessment and case actions](angry-customer-queue/docs/Control-Room-Preview.png)
 
-*Illustrative desktop view with fictional data. Counts and timestamps change with the local store.* [View the mobile layout](angry-customer-queue\docs\Control-Room-Mobile.png)
+*Illustrative desktop view with fictional data. Counts and timestamps change with the local store.* [View the mobile layout](angry-customer-queue/docs/Control-Room-Mobile.png)
 
 [Run locally](#run-locally) · [Demo walkthrough](#demo-walkthrough) · [Architecture](#architecture) · [Configuration](#configuration) · [Verification](#verification)
 
