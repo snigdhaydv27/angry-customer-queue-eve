@@ -1,19 +1,22 @@
-# The Angry Customer Queue
-**Problem 22 · Nandini’s Control Room · Eve + Gemini**
+# QueueGuard AI · The Angry Customer Queue
 
-A parent quietly asks whether a sparking geyser is safe. An Instagram creator with 12,000 followers is furious about a broken mixer. **Which case should Nandini’s six-person support team in Chennai open first?**
+**Problem 22 · Support Control Room · Eve + Gemini**
 
-The Control Room puts the geyser first, routes the hazard to field safety and keeps the public reply pending for review. Email, website chat, Instagram and X share one queue. Each case shows the conversation, the evidence behind its rank and the next action a person can take.
+*Urgency over anger. Risk over arrival time.*
 
-![Control Room showing a P0 safety complaint, the ranked inbox, Eve’s assessment and case actions](angry-customer-queue/docs/Control-Room-Preview.png)
+A parent quietly asks whether a sparking geyser is safe to use around her children. An Instagram creator with 12,000 followers is furious about a broken mixer. Forty delivery questions are already waiting. **Which case should a six-person support team in Chennai open first?**
 
-*Illustrative desktop view with fictional data. Counts and timestamps change with the local store.* [View the mobile layout](angry-customer-queue\docs\Control-Room-Mobile.png)
+QueueGuard AI puts the geyser first. It gives the parent immediate safety guidance in private chat, alerts field safety and holds the Instagram reply for review. The Support Lead sees email, website chat, Instagram and X in one queue. Open any case to see the conversation, the evidence behind its rank and the next action a person can take.
+
+![Control Room showing a P0 safety complaint, the ranked inbox, Eve’s assessment and case actions](docs/Control-Room-Preview.png)
+
+*Illustrative desktop view with fictional data. Counts and timestamps change with the local store.* [View the mobile layout](docs/Control-Room-Mobile.png)
 
 [Run locally](#run-locally) · [Demo walkthrough](#demo-walkthrough) · [Architecture](#architecture) · [Configuration](#configuration) · [Verification](#verification)
 
 ## Run locally
 
-Use Node.js 24.12+ or 26 and npm. Open PowerShell in the extracted folder containing `package.json`. Install the locked dependencies once.
+Use **Node.js 24.12+** and npm. Open PowerShell in the extracted project folder containing `package.json`. Install the locked dependencies once.
 
 ```powershell
 npm ci
@@ -24,7 +27,7 @@ npm ci
 **To try your own complaints**, create the local configuration without overwriting an existing file.
 
 ```powershell
-if (!(Test-Path .env.local)) { Copy-Item .env.example .env.local }
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 ```
 
 Choose one route in `.env.local`. Keep demo mode enabled and use fictional customer details. The model still receives the submitted content.
@@ -40,7 +43,9 @@ Choose one route in `.env.local`. Keep demo mode enabled and use fictional custo
 npm run dev
 ```
 
-Open [Nandini’s Control Room](http://localhost:2000/eve/v1/inbound/dashboard). Keep the terminal open. The [development runner](scripts/dev-runner.mjs) starts Eve and Store Ops MCP on ports 2000 and 3100. Stop both with Ctrl+C.
+Open the [Support Control Room](http://127.0.0.1:2000/eve/v1/inbound/dashboard). Keep the terminal open. The [development runner](scripts/dev-runner.mjs) starts Eve and Store Ops MCP on ports 2000 and 3100. Stop both with Ctrl+C.
+
+**Judges can open the local dashboard without an operator key.** Leave operator and adapter credentials blank, keep demo mode enabled and allow cookies. Each start creates a fresh demo database. Refresh the page to renew the one-hour session.
 
 ## Demo walkthrough
 
@@ -48,16 +53,20 @@ Start with individual cases in **Sample complaints**. Open **Priority queue** af
 
 | Try this | What to inspect |
 | --- | --- |
-| 1. Submit Divya’s Instagram comment, then Lakshmi’s web chat. | The calm hazard should outrank the public complaint. Open **Team alerts** and use **Acknowledge alert** for the field safety incident. Acknowledging an alert records ownership and leaves the case open. |
+| 1. Submit Divya’s Instagram comment, then Lakshmi’s web chat. | The calm hazard should outrank the public complaint. Open **Team alerts** and use **Acknowledge alert** for the field safety incident. The case stays open for follow-up. |
 | 2. Open **Approvals** for Divya. | Review the exact draft and case version. **Approve** or **Deny** resumes the waiting Eve interaction. A changed case invalidates an old proposal. |
 | 3. Submit Mohit’s refund request and Sam’s installation charge report. | Compare Mohit’s claim with the processed refund. Look for a discrepancy requiring review and a separate fraud escalation for the alleged cash demand. |
-| 4. Submit Arun’s update request, then his cancellation request. | Find one history for order #88213. The latest request should supersede the status enquiry. Cancellation still requires human approval. |
+| 4. Submit Arun’s update request, then his cancellation request. | Find one history for order #88213. The latest request should supersede the status enquiry. Financial decisions require an independent, named finance reviewer or admin. |
 | 5. Try Sunita’s Hinglish remote question and the law firm’s email. | Look for private troubleshooting guidance for Sunita and a legal hold with no customer reply for the notice. |
-| 6. Choose **ERP test orders**, create a fictional purchase, then select **New complaint**. | Use the same private email and order number in an original complaint. Inspect the record match. Repeat with a different identity to test uncertainty. |
+| 6. Select **New complaint** and write your own message. | Try “Where is my refund?” and then “How do I check the cancellation policy?” Check whether the assessment distinguishes a question from an instruction to move money. |
 
-Use **Claim**, **Transfer** and **Resolve** to manage ownership. Use **Merge** only after privately verifying identity. Open **Show resolved** to reopen a case. The list and case reader scroll independently.
+**Run morning queue** submits all eight sample messages. The batch may take several minutes because a single complaint can require multiple model calls. The list and case reader scroll independently.
 
-**Run morning queue** submits all eight sample messages and may take several minutes. One complaint can require multiple model calls. **Reset store** replaces the local cases, orders and approvals with the initial demo records.
+**Managing a case.** Use **Claim**, **Transfer** and **Resolve** to manage ownership. Claiming a case leaves individual alerts unacknowledged. Use **Show resolved** to find a case to reopen.
+
+**Merging duplicates.** Open the case you want to keep and select **Merge**. Enter another active case ID or order ID. If several other cases share an order, choose the exact case ID. Verify both identities privately before confirming. An unknown ID shows an error. Conflicting order references block the merge.
+
+**Optional admin demo.** With a named admin account in demo mode, open **Demo orders**, create a fictional purchase and submit a complaint with the same private email and order number. Compare the result with a different email. **Reset store** replaces the local cases, orders and approvals with the original demo records. These controls are unavailable in the keyless demo.
 
 ### Two example conversations
 
@@ -65,7 +74,7 @@ These illustrate expected handling. Live wording can vary.
 
 > **Buyer · web chat** — “The geyser is making a sparking sound and smells burnt. Is it safe to use?”
 >
-> **Customer guidance** — “Please stop using it and keep everyone away from it. If anyone is in immediate danger, contact local emergency services.”
+> **Customer guidance** — “Please stop using the appliance and keep everyone away from it. If anyone is in immediate danger, contact local emergency services.”
 >
 > **Operator view** — P0 safety. Check the field safety alert and its acknowledgement separately from the customer reply.
 
@@ -77,44 +86,49 @@ These illustrate expected handling. Live wording can vary.
 
 ## Architecture
 
+[Open the standalone architecture diagram](docs/architecture.svg) if your Markdown viewer does not render Mermaid.
+
 ```mermaid
 flowchart TD
     A[Control Room or channel adapter] --> B[Eve inbound channel]
-    B --> C[Validate event and persist intake]
-    C --> D[(Local SQLite store)]
+    B --> C[Validate event and match case]
+    C --> D[(SQLite case history)]
     C --> E[Immediate risk checks]
-    E -->|Urgent signal| F[Specialist alerts]
+    E -->|Safety, legal or fraud| F[Specialist alerts]
+    E -->|Private chat hazard without legal hold| M[Customer guidance]
     C --> G[Eve agent with Gemini]
     G --> H[Triage scorer and public drafter]
     G --> I[Store Ops MCP]
-    I --> J[Fictional order and refund records]
-    G --> K[Case tools and priority rules]
+    I --> J[Order and refund evidence]
+    H --> K[Case tools and priority rules]
+    J --> K
+    E --> K
     K --> D
-    K -->|Legal hold| L[Internal legal review only]
-    K -->|Eligible private case| M[Customer guidance]
-    K -->|Public or financial action| N[Human review]
-    N --> O[Check current version and record decision]
+    K -->|Legal hold| L[Internal review only]
+    K -->|Eligible private troubleshooting| M
+    K -->|Public reply, email or financial request| N[Human review]
+    N --> O[Check reviewer and case version]
     O --> D
-    P[Eve schedules] --> D
-    P --> F
+    P[Eve schedules] --> F
+    D --> P
     D --> Q[Ranked queue and decision history]
 ```
 
 ### Where decisions happen
 
 - **Capture before inference.** The [inbound channel](agent/channels/inbound.ts) and [intake layer](agent/lib/intake.ts) save the event before model work. Reusing the same source event ID protects against delivery retries. A new follow-up needs its own ID.
-- **Separate judgment from enforcement.** The [root agent](agent/agent.ts) follows [workflow instructions](agent/instructions.md). The [triage scorer](agent/subagents/triage-scorer/) assesses risk and the [public drafter](agent/subagents/public-drafter/) prepares wording. [Skills](agent/skills/) supply handling guidance. [Tools](agent/tools/) enforce action checks.
-- **Check the customer’s account.** [Store Ops MCP](mcp-server/server.mjs) exposes synthetic order and refund evidence. A social handle alone cannot establish private order ownership. Uncertain links require review.
+- **Decide what needs a person.** The [root agent](agent/agent.ts) follows [workflow instructions](agent/instructions.md). The [triage scorer](agent/subagents/triage-scorer/) assesses risk and the [public drafter](agent/subagents/public-drafter/) prepares wording. [Skills](agent/skills/) supply handling guidance. [Tools](agent/tools/) enforce action checks.
+- **Check the customer’s account.** [Store Ops MCP](mcp-server/server.mjs) exposes synthetic order and refund evidence. A social handle alone cannot establish private order ownership. If the lookup fails, a person must verify the record. Uncertain links require review.
 - **Keep a decision history.** [SQLite storage](agent/lib/store.ts) retains cases and events. [Hooks](agent/hooks/) support auditing. The [dashboard](agent/lib/dashboard-html.ts) reads the queue and presents the operator controls.
 
 ### How the queue ranks cases
 
-[Priority rules](agent/lib/priority.ts) assign a tier first and use a higher subscore for greater urgency within a tier. A loud tone alone cannot promote a case above a physical hazard.
+[Priority rules](agent/lib/priority.ts) assign a tier first and use a higher subscore for greater urgency within a tier. Within P1, suspected staff fraud comes first. When scores tie, unassigned work comes first, followed by older cases. Tone alone cannot push a public complaint above a physical hazard.
 
 | Tier | Signals | Handling |
 | --- | --- | --- |
 | P0 | Physical danger or a legal notice | Route to the specialist team. A legal hold blocks customer contact even when another risk is present. |
-| P1 | Suspected staff fraud or significant public exposure | Investigate privately. Review public wording before release. |
+| P1 | Suspected staff fraud, significant public exposure or a complaint awaiting assessment | Investigate privately, review unfinished assessments and approve public wording before release. |
 | P2 | Conflicting records, changed intent or routine requests | Preserve history, check evidence and flag discrepancies. |
 | P3 | Simple private troubleshooting | Offer guided help and track whether it reached the buyer. |
 
@@ -124,22 +138,25 @@ Use the sidebar buttons during development. The [schedule definitions](agent/sch
 
 | Control | Schedule | Purpose |
 | --- | --- | --- |
-| Check P0 alerts | Every minute | Escalate a P0 incident once if still unacknowledged after five minutes. |
-| Run SLA sweep | Every 15 minutes | Surface waiting cases and recurring defect patterns. |
+| Check P0 alerts | Every minute | Check safety, legal and fraud alerts. Escalate unacknowledged incidents to the lead after five minutes and the duty manager after ten. |
+| Run SLA sweep | Every 15 minutes | Flag unanswered P1 cases after 30 minutes and P2/P3 cases after two hours, including assigned work. Flag three or more cases with the same product category and symptom in 24 hours. |
 | Run EOD digest | Daily at 19:00 IST | Summarize the queue and product issues for the team. |
 
-For automatic schedules, run `npm run build`, then start `npm run mcp` and `npm start` in separate terminals with the same environment and working directory.
+A scheduled check can flag a missed response even after someone has claimed the case. The team still needs to acknowledge the incident and follow up with the buyer.
 
 ## Configuration
 
-[.env.example](.env.example) lists the available settings. Keep secrets in `.env.local`. Restart the development runner after changes. Localhost review works without an operator key by default. Use a trusted machine.
+[.env.example](.env.example) lists the available settings. Keep secrets in `.env.local`. Restart the development runner after changes. Keep the development server on a trusted local machine. For named access, enter your assigned key under **Approvals** and choose **Load approvals**.
 
 | Optional feature | Environment variables |
 | --- | --- |
-| Demo delivery, model pacing and MCP endpoint | `SUPPORT_DEMO_MODE`, `SUPPORT_MODEL_RPM`, `STORE_OPS_MCP_URL` |
-| Single operator | `SUPPORT_OPERATOR_KEY`, `SUPPORT_OPERATOR_NAME`. Enter the key under **Approvals** and choose **Load approvals**. |
-| Team access | `SUPPORT_OPERATOR_KEYS` and `SUPPORT_OPERATOR_ROLES` map names to credentials and roles. Roles include agent, reviewer, finance and admin. `SUPPORT_ADAPTER_KEY` is for ingestion. |
-| Instagram reach | `META_INSTAGRAM_ACCOUNT_ID`, `META_INSTAGRAM_ACCESS_TOKEN`, `META_GRAPH_VERSION`. Treat demo follower counts as unverified. |
+| Demo and storage | `SUPPORT_DEMO_MODE`, `SUPPORT_DATA_DIR`. Live mode starts with an empty database. |
+| Model pacing and fallback | `SUPPORT_MODEL_RPM`, `SUPPORT_MODEL_FAILOVER`. Enable fallback only if both providers may receive complaint content. |
+| Store Ops MCP | `STORE_OPS_MCP_URL`, `STORE_OPS_KEY`. The development runner generates a shared key for both services. |
+| Legacy single operator | `SUPPORT_OPERATOR_KEY`, `SUPPORT_OPERATOR_NAME`. This account cannot approve actions or administer the store. |
+| Team access | `SUPPORT_OPERATOR_KEYS` and `SUPPORT_OPERATOR_ROLES` map names to credentials and roles. Roles include agent, reviewer, finance and admin. |
+| Backend adapters | `SUPPORT_ADAPTER_KEY`, `SUPPORT_TRUST_ADAPTER_METRICS`, `SUPPORT_RECORDS_KEY`, `SUPPORT_DISPATCH_KEY`. See [adapter setup](docs/adapters.md). |
+| Instagram reach | `META_INSTAGRAM_ACCOUNT_ID`, `META_INSTAGRAM_ACCESS_TOKEN`, `META_GRAPH_VERSION`. Divya’s sample uses fictional reach. Manually entered follower counts are ignored. |
 | Email alerts | `EMAIL_FROM`, `ALERT_TO_EMAIL` and either `RESEND_API_KEY` or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`. See the example file for team overrides. |
 | Slack alerts | `SLACK_WEBHOOK_URL` and the specialist webhook names in the example file. |
 
@@ -147,7 +164,11 @@ For automatic schedules, run `npm run build`, then start `npm run mcp` and `npm 
 
 ### Connecting an adapter
 
-POST JSON to `/eve/v1/inbound/{email,webchat,instagram,x}` using the appropriate channel path. Send the configured credential in `x-support-operator`. Include `text` and a stable `sourceEventId`. Supply `threadId` and ISO `occurredAt` when available. Show only `customerReply` to the buyer. A web chat adapter confirms presentation via POST to `/eve/v1/inbound/replies/{eventKey}/delivered`.
+POST JSON to `/eve/v1/inbound/{email,webchat,instagram,x}` using the appropriate channel path. Send the configured credential in `x-support-operator`. Include `text` and a stable `sourceEventId`. Supply `threadId` and ISO `occurredAt` when available. Use a new ID for each follow-up. Show only `customerReply` to the buyer. A web chat adapter confirms presentation via POST to `/eve/v1/inbound/replies/{eventKey}/delivered`.
+
+For delayed web chat guidance, poll `GET /eve/v1/inbound/replies/{eventKey}`. The [adapter guide](docs/adapters.md) also covers authenticated order snapshots and approved handoffs. A finance handoff refers a case for independent review. It does not transfer money.
+
+**Hosting.** The local runner starts two services and stores cases and request budgets in SQLite. A public deployment needs persistent shared storage, a reachable MCP service, scheduled execution and an access policy. The keyless demo session is restricted to loopback.
 
 ## Verification
 
@@ -155,11 +176,13 @@ POST JSON to `/eve/v1/inbound/{email,webchat,instagram,x}` using the appropriate
 | --- | --- |
 | `npm test` | TypeScript and isolated integration checks, including replay, safety priority, ERP conflicts, stale approvals and acknowledgement escalation. |
 | `npm run build` | Compiles the Eve application. |
-| `npm run test:gemini` | Exercises one synthetic live conversation with model credentials. Consumes quota. |
-| `npm run eval` | Evaluates model judgment on additional scenarios. Run with MCP available and isolated demo data. |
+| `npm run test:gemini` | Runs fictional remote-control and cancellation-policy questions with the configured model and checks the immediate local response to an oven hazard. Consumes quota. |
+| `npm run eval` | Evaluates model judgment on additional scenarios. Run with operator credentials, Store Ops and isolated demo data. |
 
 ### Troubleshooting
 
+- **The dashboard asks for a key.** For the keyless demo, start both services with `npm run dev`, leave operator and adapter credentials blank and open the direct 127.0.0.1 dashboard link. In team mode, use your assigned key.
+- **Merge cannot find an order.** Search for the other active case, such as `CASE-1002`. An order that exists only in purchase records has no complaint history to merge.
 - **The complaint was accepted but no answer appeared.** Inspect the saved case and **Conversations**. Acceptance confirms intake. If model work failed, assign the case for human review.
 - **The provider returned 429.** One complaint may trigger several model steps or retries. Check the active provider and model. [Request pacing](agent/lib/request-budget.ts) can slow local calls but cannot increase provider quotas.
 - **The dashboard is unavailable.** Check both startup messages and the URL printed by the runner. Direct Gemini does not replace a stopped Eve server.
