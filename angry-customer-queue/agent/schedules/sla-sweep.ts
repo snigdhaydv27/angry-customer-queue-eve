@@ -3,7 +3,7 @@ import { detectProductSpikes, readStore, updateStore, sortCasesByPriority } from
 import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
 
 /**
- * Runs every 15 minutes (IST) to catch:
+ * Runs every 30 minutes (IST) to catch:
  * 1. Aging P1/P2 complaints breaching SLA thresholds.
  * 2. Emerging product defect spikes (>= 3 complaints on the same product + symptom in 24h).
  *
@@ -12,7 +12,7 @@ import { dispatchEmail, dispatchSlackWebhook } from "../lib/mailer";
  * Test locally on demand: POST /eve/v1/dev/schedules/sla-sweep
  */
 export default defineSchedule({
-  cron: "*/15 * * * *",
+  cron: "*/30 * * * *",
   timezone: "Asia/Kolkata",
   async run() {
     const store = readStore((s) => ({ cases: s.cases, alerts: s.alerts }), { recentOrActive: true });

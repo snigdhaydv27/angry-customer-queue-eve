@@ -5,7 +5,7 @@ import { readStore } from "../lib/store";
 import { escalate } from "../lib/escalations";
 
 export default defineSchedule({
-  cron: "* * * * *",
+  cron: "*/15 * * * *",
   timezone: "Asia/Kolkata",
   async run() {
     const store = readStore((s) => ({ cases: s.cases, alerts: s.alerts, outbox: s.outbox }), {

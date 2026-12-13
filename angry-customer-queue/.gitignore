@@ -1,6 +1,7 @@
 node_modules/
 .eve/
 .output/
+.vercel/
 .env.local
 .env
 data/runtime-store.json

@@ -138,11 +138,13 @@ Use the sidebar buttons during development. The [schedule definitions](agent/sch
 
 | Control | Schedule | Purpose |
 | --- | --- | --- |
-| Check P0 alerts | Every minute | Check safety, legal and fraud alerts. Escalate unacknowledged incidents to the lead after five minutes and the duty manager after ten. |
-| Run SLA sweep | Every 15 minutes | Flag unanswered P1 cases after 30 minutes and P2/P3 cases after two hours, including assigned work. Flag three or more cases with the same product category and symptom in 24 hours. |
+| Check P0 alerts | Every 15 minutes | Check safety, legal and fraud alerts. Escalate unacknowledged incidents to the lead after five minutes and the duty manager after ten. |
+| Run SLA sweep | Every 30 minutes | Flag unanswered P1 cases after 30 minutes and P2/P3 cases after two hours, including assigned work. Flag three or more cases with the same product category and symptom in 24 hours. |
 | Run EOD digest | Daily at 19:00 IST | Summarize the queue and product issues for the team. |
 
 A scheduled check can flag a missed response even after someone has claimed the case. The team still needs to acknowledge the incident and follow up with the buyer.
+
+**Deploy from GitHub.** In Vercel, select the repository and set Root Directory to angry-customer-queue. Use the standard npm run build command. Eve generates the schedules directly. The same intervals apply locally and on Vercel. A follow-up runs on the next scheduled check, so it may go directly to the duty manager if ten minutes have already passed. Initial risk detection still runs on intake. See [hosting requirements](#connecting-an-adapter) before sharing a public link.
 
 ## Configuration
 

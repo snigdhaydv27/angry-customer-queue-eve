@@ -55,5 +55,5 @@
 <rect x="392" y="511" width="256" height="27" rx="12" fill="#f5f6fc"/>
 <text x="409" y="531" font-size="16" font-weight="600" fill="#0b7167">Actions requiring approval</text>
 <text x="28" y="566" font-size="16" font-weight="700" fill="#5736c6">Eve schedules</text>
-<text x="168" y="566" font-size="16" font-weight="400" fill="#45506d">Every minute · Specialist alerts　 |　 Every 15 minutes · Waiting cases and defects　 |　 19:00 IST · Digest</text>
+<text x="168" y="566" font-size="16" font-weight="400" fill="#45506d">15 min · Specialist alerts　 |　 30 min · Waiting cases and defects　 |　 19:00 IST · Digest</text>
 </g></svg>
